@@ -39,6 +39,10 @@ var fullStatus = map[string]obj{
 		"kind": "ConfigMap",
 		"data": obj{"gslb.conf": "gslb.apps.example.org:5353 {}"},
 	}}},
+	"backup-restore": {"atProvider": obj{"manifest": obj{
+		"kind":   "Restore",
+		"status": obj{"phase": "Completed"},
+	}}},
 	"backup-schedule": {"atProvider": obj{"manifest": obj{"status": obj{"lastBackup": "2026-05-04T04:00:00Z"}}}},
 }
 
@@ -166,7 +170,7 @@ func allWithout(missing ...string) []string {
 var (
 	behindUXP = []string{
 		"oidc-provider", "backup-irsa-role", "backup-s3-policy", "backup-policy-attachment", "backup-sa",
-		"controller-restart", "backup-restore",
+		"controller-restart",
 	}
 	behindEnvoyGateway = []string{
 		"envoy-proxy-config", "gateway-class", "argocd-gateway", "argocd-httproute", "argocd-gateway-service",
@@ -177,8 +181,11 @@ var (
 		"vpa-release", "metrics-server-release", "knative-operator-release", "knative-serving-ns", "knative-serving-cr",
 	}
 
+	// The Restore also waits for what gives UXP's controller its access.
+	restore = []string{"backup-restore"}
+
 	atFirst = allWithout(slices.Concat(
-		behindUXP, behindEnvoyGateway, behindCertManager, behindArgoCD, behindLicense,
+		behindUXP, behindEnvoyGateway, behindCertManager, behindArgoCD, behindLicense, restore,
 		[]string{"lb-controller-pia", "lb-controller-release", "k8gb-release", "upbound-runtime-config"},
 	)...)
 )
@@ -220,7 +227,7 @@ var settledStatus = obj{
 		"roleArn":        "arn:aws:iam::123456789012:role/my-ctp-backup-irsa",
 		"lastBackupTime": "2026-05-04T04:00:00Z",
 	},
-	"resources":                      obj{"total": 81, "synced": 81, "ready": 81, "syncedAndReady": 81},
+	"resources":                      obj{"total": 82, "synced": 82, "ready": 82, "syncedAndReady": 82},
 	"nodes":                          obj{"instanceType": "m6i.large", "currentInstanceType": "m6i.large"},
 	"license":                        obj{"secretRef": obj{"name": "uxp-license-my-ctp", "namespace": "licenses"}},
 	"providerVerticalPodAutoscaling": obj{"enabled": "yes"},
@@ -259,13 +266,13 @@ func fullCase(name string, params obj, observed, expected list) testCase {
 func gateClosed(name, key string, closedStatus obj, behind []string, expected ...any) testCase {
 	return fullCase(name, nil, settledExcept(key, closedStatus), append(list{
 		composesExactly(allWithout(behind...), "False", obj{
-			"resources": obj{"total": 81, "synced": 81, "ready": 80, "syncedAndReady": 80},
+			"resources": obj{"total": 82, "synced": 82, "ready": 81, "syncedAndReady": 81},
 			"uxp":       obj{"version": "2.3.0-up.2", "ready": key != "uxp-release"},
 			"conditions": list{obj{
 				"type":    "Ready",
 				"status":  "False",
 				"reason":  "Creating",
-				"message": "Waiting for resources: 80/81 ready",
+				"message": "Waiting for resources: 81/82 ready",
 			}},
 		}),
 	}, expected...))
@@ -293,6 +300,8 @@ func fullCases() []testCase {
 			whole("k8gb-release", markedReady),
 			whole("backup-irsa-role"),
 			whole("backup-s3-policy"),
+			whole("backup-source-config"),
+			whole("backup-restore", withPolicies("Observe")), // done: never again
 			whole("lb-controller-role"),
 			whole("lb-controller-policy"),
 		}, keepsExternalNames()...)),
@@ -319,8 +328,8 @@ func firstRender() testCase {
 	return fullCase("full-first-render", obj{"managementMode": "Provision"}, list{}, expected)
 }
 
-// gatesOpen has every resource, whole. Only what opens the gates is observed, so that the other names are the
-// function's. Knative Serving isn't there yet, so UXP doesn't use it.
+// gatesOpen has every resource but the Restore, whole. Only what opens the gates is observed, so that the other names are
+// the function's. Knative Serving isn't there yet, so UXP doesn't use it.
 func gatesOpen() testCase {
 	var observed list
 	for _, key := range gates {
@@ -331,8 +340,9 @@ func gatesOpen() testCase {
 	marked := []string{
 		"uxp-release", "certmanager-release", "envoy-gateway-release", "argocd-release", "knative-operator-release",
 	}
-	expected := list{composesExactly(fullResources.keys, "False", obj{})}
-	for _, key := range fullResources.keys {
+	composed := allWithout(restore...)
+	expected := list{composesExactly(composed, "False", obj{})}
+	for _, key := range composed {
 		if slices.Contains(marked, key) {
 			expected = append(expected, whole(key, markedReady))
 		} else {

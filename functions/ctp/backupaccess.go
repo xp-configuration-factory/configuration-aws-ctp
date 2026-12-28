@@ -10,7 +10,6 @@ import (
 
 // backupAccess gives UXP's controller access to the bucket of its backups: an
 // IAM role that its service account assumes through the cluster's OIDC provider.
-// It also restores a backup, which needs that access.
 type backupAccess struct{ noValidate }
 
 func (backupAccess) Build(in *input) (built, error) {
@@ -34,7 +33,7 @@ func (backupAccess) Build(in *input) (built, error) {
 		},
 		keyBackupRole: iamRole(in, keyBackupRole,
 			serviceAccountTrustPolicy(in.oidcProviderARN, in.oidcHost, uxpNamespace, uxpController)),
-		keyBackupPolicy: iamPolicy(in, keyBackupPolicy, bucketPolicy(in.backup.bucket)),
+		keyBackupPolicy: iamPolicy(in, keyBackupPolicy, bucketPolicy(in.backup.bucket, in.backup.foreignSource())),
 		keyBackupPolicyAttachment: rolePolicyAttachment(in, &iamv1beta1.RolePolicyAttachmentSpecForProvider{
 			RoleRef: &iamv1beta1.RolePolicyAttachmentSpecForProviderRoleRef{Name: ptr.To(in.objectName(keyBackupRole))},
 			// By name: a selector could find the policy of the load balancer controller.
@@ -63,17 +62,6 @@ func (backupAccess) Build(in *input) (built, error) {
 				"annotations": map[string]any{"kubectl.kubernetes.io/restartedAt": "{{ now }}"},
 			},
 		}),
-	}
-	if in.backup.restoreBucket != "" && in.backup.restoreName != "" {
-		models[keyBackupRestore] = object(in, map[string]any{
-			"apiVersion": backupAPI,
-			"kind":       "Restore",
-			"metadata":   map[string]any{"name": in.id + "-restore"},
-			"spec": map[string]any{
-				"backupRef":      map[string]any{"name": in.backup.restoreName},
-				"backupLocation": backupStorage(in, in.backup.restoreBucket),
-			},
-		})
 	}
 	resources, err := toComposedResources(in, models)
 	return built{resources: resources}, err

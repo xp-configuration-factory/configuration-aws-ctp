@@ -7,6 +7,6 @@ cases as CompositionTests in an `items` array. Run them with `up test run tests/
 - `basic.go` starts with `basic`, the smallest XR, whole. `backup.go`, `license.go`, `addons.go`,
   `loadbalancercontroller.go`, `k8gb.go`, `argocd.go`, `management.go` and `imports.go` have one case per feature or
   branch.
-- `full.go` has the XR with every add-on on, in the states it goes through. `fullresources.go` has each of the 81
+- `full.go` has the XR with every add-on on, in the states it goes through. `fullresources.go` has each of the 82
   resources it composes in full, so a new or changed resource is changed there.
 - `exact.go` has the helpers for expectations that also fail on a surplus key or resource.

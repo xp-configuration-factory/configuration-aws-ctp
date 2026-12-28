@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -47,6 +48,11 @@ type input struct {
 	// backupRoleARN stays once uxp-release has it, also while the EKS doesn't
 	// report the cluster: UXP's controller restarts whenever it changes there.
 	backupRoleARN string
+
+	// restorable is true once UXP's controller can read the backup to restore.
+	restorable bool
+	// restored is true once there is a Restore, whatever became of it.
+	restored bool
 
 	// Knative Serving can be installed once cert-manager and the operator, which
 	// bring its CRDs, are deployed.
@@ -125,6 +131,7 @@ func newInput(req *fnv1.RunFunctionRequest, now time.Time) (*input, error) {
 	}
 	in.readLicense(&oxr.Resource.Unstructured, controlPlanes)
 	in.readK8gb(controlPlanes, now)
+	in.readRestore()
 
 	// Deterministic naming makes the cluster's name known before the cluster
 	// reports it. The discovery needs it from the first reconcile on: see
@@ -170,9 +177,31 @@ func (in *input) readCluster() {
 		in.oidcProviderARN = fmt.Sprintf("arn:aws:iam::%s:oidc-provider/%s", in.accountID, in.oidcHost)
 		in.backupRoleARN = in.roleARN(keyBackupRole)
 	} else {
-		in.backupRoleARN = in.observedString(keyUXPRelease,
-			"spec.forProvider.values.upbound.manager.customAnnotations["+roleARNAnnotation+"]")
+		in.backupRoleARN = in.observedString(keyUXPRelease, uxpRoleARNPath)
 	}
+}
+
+// uxpRoleARNPath is where uxp-release has the role of UXP's controller.
+const uxpRoleARNPath = "spec.forProvider.values.upbound.manager.customAnnotations[" + roleARNAnnotation + "]"
+
+// readRestore reads how far the restore of backup.installFrom is. It comes after
+// readLicense, as UXP restores only with a license.
+func (in *input) readRestore() {
+	if !in.backup.restores() {
+		return
+	}
+	in.restorable = in.deployed[keyUXPRelease] && in.observedString(keyUXPRelease, uxpRoleARNPath) != "" &&
+		in.ready[keyBackupPolicyAttachment] && in.ready[restoreConfigKey(in)] && in.licensed
+
+	if !in.exists(keyBackupRestore) {
+		return
+	}
+	// The Object loses the manifest when the Restore is deleted in the cluster. Then
+	// its policies tell: they have no Create once there was one. In mode ObserveOnly
+	// they never have, and a control plane that was observed is one in use.
+	policies, _ := fieldpath.Pave(in.observed[keyBackupRestore].Resource.Object).GetStringArray("spec.managementPolicies")
+	watches := len(policies) > 0 && !slices.Contains(policies, "Create") && !slices.Contains(policies, "*")
+	in.restored = watches || in.observedManifest(keyBackupRestore) != nil
 }
 
 // roleARN is the ARN of a role that is composed here, whose name in AWS is its

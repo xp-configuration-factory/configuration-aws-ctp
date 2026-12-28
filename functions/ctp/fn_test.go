@@ -85,6 +85,8 @@ func reports(key resource.Name) obj {
 			"oidcIssuerUrl": "https://oidc.eks.eu-west-1.amazonaws.com/id/ABC123XYZ",
 			"nodeGroup":     obj{"instanceType": "m6i.large"},
 		}}
+	case keyBackupRestore:
+		return manifest(obj{"kind": "Restore", "status": obj{"phase": "Completed"}})
 	case keyKnativeServing:
 		return manifest(obj{"status": obj{"conditions": []any{condition("Ready", "True")}}})
 	case keyK8gbCoreDNS:
@@ -253,8 +255,8 @@ func TestIdentity(t *testing.T) {
 	if len(want) != 0 {
 		t.Errorf("not composed: %v", slices.Sorted(maps.Keys(want)))
 	}
-	if total := len(rsp.GetDesired().GetResources()); total != 81 || usages != 35 {
-		t.Errorf("want 81 resources with 35 Usages, got %d with %d", total, usages)
+	if total := len(rsp.GetDesired().GetResources()); total != 82 || usages != 35 {
+		t.Errorf("want 82 resources with 35 Usages, got %d with %d", total, usages)
 	}
 	if got := messages(rsp, fnv1.Severity_SEVERITY_NORMAL); len(got) != 0 {
 		t.Errorf("nothing waits, but there are messages: %q", got)
@@ -288,6 +290,8 @@ func TestGateMessages(t *testing.T) {
 				"argocd-issuer and argocd-cert: composed once certmanager-release is deployed",
 				"argocd-app: composed once argocd-release is deployed",
 				"access to the backup bucket: composed once eks-cluster reports its OIDC issuer and uxp-release is deployed",
+				"backup-restore: composed once uxp-release is deployed with the backup role, backup-policy-attachment and " +
+					"backup-source-config are ready, and a requested license is installed",
 				license,
 				"knative-operator-release: composed once uxp-license is ready",
 				"upbound-runtime-config: composed once vpa-release is deployed or knative-serving-cr serves",
@@ -353,7 +357,7 @@ func TestManagementPolicies(t *testing.T) {
 					want = tc.bucket
 				case keyK8gbCoreDNS, keyArgoCDGatewayService:
 					want = tc.gate
-				case keyK8gbZone:
+				case keyK8gbZone, keyBackupRestore:
 					want = observe
 				case keyKnativeOperatorRelease:
 					want = tc.knativeOperator

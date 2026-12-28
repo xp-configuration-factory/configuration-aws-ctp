@@ -1,6 +1,6 @@
 package main
 
-// Everything that the XR with every add-on on composes: 81 resources, each written out whole with its name, annotations
+// Everything that the XR with every add-on on composes: 82 resources, each written out whole with its name, annotations
 // and spec. The cases that render it are in full.go.
 
 import "fmt"
@@ -178,8 +178,8 @@ func composeFull() *catalog {
 	addK8gb(c)
 	addArgoCD(c)
 	addUsages(c)
-	if len(c.keys) != 81 {
-		panic(fmt.Sprintf("%d resources, not 81", len(c.keys)))
+	if len(c.keys) != 82 {
+		panic(fmt.Sprintf("%d resources, not 82", len(c.keys)))
 	}
 	return c
 }
@@ -280,15 +280,19 @@ func addBackup(c *catalog) {
 		"apiVersion": "admin.uxp.upbound.io/v1beta1",
 		"kind":       "Restore",
 		"metadata":   obj{"name": "my-ctp-restore"},
-		"spec": obj{
-			"backupRef": obj{"name": "old-ctp-042"},
-			"backupLocation": obj{
-				"provider":    "AWS",
-				"bucket":      "old-ctp-backups",
-				"credentials": obj{"source": "InjectedIdentity"},
-				"config":      obj{"endpoint": "s3.amazonaws.com", "region": "eu-north-1"},
-			},
-		},
+		"spec":       obj{"configRef": obj{"name": "my-ctp-backup-source"}, "backupName": "old-ctp-042"},
+	}, withPolicies("Observe", "Create"))
+	// No region: the one of the source bucket isn't known, and a wrong one fails.
+	c.inCluster("backup-source-config", "my-ctp-backup-source-config", obj{
+		"apiVersion": "admin.uxp.upbound.io/v1beta1",
+		"kind":       "BackupConfig",
+		"metadata":   obj{"name": "my-ctp-backup-source"},
+		"spec": obj{"objectStorage": obj{
+			"provider":    "AWS",
+			"bucket":      "old-ctp-backups",
+			"credentials": obj{"source": "InjectedIdentity"},
+			"config":      obj{"endpoint": "s3.amazonaws.com"},
+		}},
 	})
 }
 
@@ -311,7 +315,9 @@ func addBackupAccess(c *catalog) {
 	c.taggedInAWS("backup-s3-policy", ref{policyType, "my-ctp-backup-s3"}, obj{
 		"policy": `{"Version": "2012-10-17", "Statement": [{"Effect": "Allow", ` +
 			`"Action": ["s3:ListBucket", "s3:GetObject", "s3:PutObject", "s3:DeleteObject"], ` +
-			`"Resource": ["arn:aws:s3:::my-ctp-backups", "arn:aws:s3:::my-ctp-backups/*"]}]}`,
+			`"Resource": ["arn:aws:s3:::my-ctp-backups", "arn:aws:s3:::my-ctp-backups/*"]}, ` +
+			`{"Effect": "Allow", "Action": ["s3:ListBucket", "s3:GetBucketLocation", "s3:GetObject"], ` +
+			`"Resource": ["arn:aws:s3:::old-ctp-backups", "arn:aws:s3:::old-ctp-backups/*"]}]}`,
 	})
 	c.inAWS("backup-policy-attachment", ref{roleAttachmentType, "my-ctp-backup-attach"}, obj{
 		"roleRef":      obj{"name": "my-ctp-backup-irsa"},

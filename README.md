@@ -178,15 +178,47 @@ When `backup.enabled: "yes"`, the composition wires UXP backup to an S3 bucket u
 InjectedIdentity (IRSA) — no static credentials. The bucket at `backup.location` is created if
 it does not already exist and is **never deleted** by Crossplane. Set `backup.schedule` (named
 shortcuts like `@daily`, 5-field cron, or `@every` durations) to create a `BackupSchedule`, and
-`backup.installFrom` to restore an existing backup at initial provisioning. See
+`backup.installFrom` to [restore an existing backup](#restoring-a-backup) at initial provisioning. See
 [`examples/controlplane/with-backup.yaml`](examples/controlplane/with-backup.yaml).
 
 By default the backup bucket is created in the control plane's `region`. Set
 `backup.bucketRegion` to a **different** region to keep backups off the cluster's region, so a
 full regional outage does not take out both the control plane and its backups — the basis for
 cross-region disaster recovery. The observe-only EKS cluster and all other resources stay in the
-control plane `region`; only the S3 bucket and the UXP `BackupConfig`/`Restore` storage client
-use `bucketRegion`.
+control plane `region`; only the S3 bucket and its UXP `BackupConfig` use `bucketRegion`.
+
+#### Restoring a backup
+
+To change the node instance type, or after losing a control plane, provision a new `ControlPlane`
+that starts from a backup of the old one:
+
+```yaml
+backup:
+  enabled: "yes"
+  location: arn:aws:s3:::new-control-plane-backups
+  installFrom:
+    location: arn:aws:s3:::old-control-plane-backups
+    name: my-backup--20260504-040000
+```
+
+- **`name`** is the run to restore: the name of its folder in the bucket, which UXP also reports in
+  the old control plane
+  (`kubectl get backups.admin.uxp.upbound.io <backup> -o jsonpath='{.status.backupDirectory}'`).
+  Without the time UXP takes the latest run of that name, which after an earlier restore
+  [can be an incomplete one](https://help.upbound.io/articles/3070632783-how-do-i-back-up-and-restore-a-crossplane-v2-control-plane-with-velero).
+- **The old control plane**, if it still runs, has to stop reconciling first. Otherwise both manage
+  the same cloud resources.
+- **UXP** has to be the same version in both control planes, with a license for
+  [backup and restore](https://docs.upbound.io/manuals/uxp/howtos/backup-and-restore/).
+- **The bucket** can be in any region. The new control plane only reads it (`s3:ListBucket`,
+  `s3:GetBucketLocation`, `s3:GetObject`), unless it is also its own `backup.location`. If it is in
+  another AWS account or encrypted with your own KMS key, allow the role `<id>-backup-irsa` there too.
+- **It happens once.** The `Restore` is created when UXP has access to the bucket, and is never
+  changed or replaced afterwards. A restore overwrites what is in the control plane, so don't add
+  `installFrom` to one that is in use.
+- **The result** is in the new cluster: `kubectl get restores.admin.uxp.upbound.io`. The
+  `ControlPlane` becomes Ready when the `Restore` exists, not when it has completed. Then remove
+  `installFrom`: that takes the access to the old bucket away and leaves the `Restore` as it is.
 
 UXP enterprise features (`license`, `knative`, `providerVerticalPodAutoscaling`) require a UXP
 license Secret on the management cluster. Licenses may not be re-used across UXP clusters

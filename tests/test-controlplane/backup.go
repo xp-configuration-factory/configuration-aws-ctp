@@ -1,5 +1,7 @@
 package main
 
+import "slices"
+
 func backupCases() []testCase {
 	const roleARN = "arn:aws:iam::123456789012:role/test-cp-backup-irsa"
 	// The chart hands customAnnotations on to the ServiceAccount and to the pods of UXP's controller.
@@ -123,24 +125,168 @@ func backupCases() []testCase {
 			},
 		},
 
+		// Without installFrom the role has its own bucket, and nothing else. The document is what live policies have.
 		{
-			name: "with-install-from",
-			xr: xr(obj{
-				"nodes": obj{"count": 2, "instanceType": "t3.large"},
-				"backup": obj{
-					"enabled":     "yes",
-					"location":    "arn:aws:s3:::new-cp-bucket",
-					"installFrom": obj{"location": "arn:aws:s3:::old-cp-bucket", "name": "old-cp-backup-002"},
-				},
-			}),
+			name:     "backup-policy-own-bucket",
+			xr:       xr(obj{"backup": backupOn}),
+			observed: withBackupAccess(),
 			expected: list{
-				exists(bucketType, "test-cp-backup-bucket"),
-				expect(objectType, "test-cp-backup-config", manifest(obj{"spec": obj{"objectStorage": obj{
-					"bucket": "new-cp-bucket",
-				}}})),
+				expect(policyType, "test-cp-backup-s3", forProvider(obj{"policy": ownBucketPolicy})),
+				composesBackup(),
 			},
 		},
+
+		// The backup of another control plane. Its bucket gets a BackupConfig of its own, without a region: bucketRegion
+		// is the new bucket's. The Restore waits until UXP's controller can read the backup.
+		{
+			name:     "with-install-from",
+			xr:       xr(obj{"backup": installFrom}),
+			observed: withBackupAccess("backup-policy-attachment"),
+			expected: list{
+				expect(objectType, "test-cp-backup-config", manifest(obj{"spec": obj{"objectStorage": obj{
+					"bucket": "my-backup-bucket",
+					"config": obj{"region": "us-west-2"},
+				}}})),
+				expect(objectType, "test-cp-backup-source-config", manifest(exact(sourceConfig).(obj))),
+				expect(policyType, "test-cp-backup-s3", forProvider(obj{"policy": sourceBucketPolicy})),
+				composesBackup(ref{objectType, "test-cp-backup-source-config"}),
+			},
+		},
+
+		// Nothing updates the Restore or deletes it with its Object.
+		{
+			name:     "install-from-restores",
+			xr:       xr(obj{"backup": installFrom}),
+			observed: withBackupAccess(),
+			expected: list{
+				expect(objectType, "test-cp-backup-restore", merge(
+					policies(list{"Observe", "Create"}),
+					manifest(exact(restoreOf("test-cp-backup-source", "old-cp-backup-002")).(obj)),
+				)),
+				composesBackup(ref{objectType, "test-cp-backup-source-config"}, ref{objectType, "test-cp-backup-restore"}),
+			},
+		},
+
+		// The backup is in the control plane's own bucket, which it can read already.
+		{
+			name: "install-from-own-bucket",
+			xr: xr(obj{"backup": merge(backupOn, obj{
+				"installFrom": obj{"location": "arn:aws:s3:::my-backup-bucket", "name": "lost-cp-backup-007"},
+			})}),
+			observed: withBackupAccess(),
+			expected: list{
+				expect(objectType, "test-cp-backup-restore", manifest(exact(restoreOf("test-cp-backup", "lost-cp-backup-007")).(obj))),
+				expect(policyType, "test-cp-backup-s3", forProvider(obj{"policy": ownBucketPolicy})),
+				composesBackup(ref{objectType, "test-cp-backup-restore"}),
+			},
+		},
+
+		// Restored. From here on the Object only watches, also when UXP's release fails for a while.
+		{
+			name: "install-from-restored",
+			xr:   xr(obj{"backup": installFrom}),
+			observed: list{
+				observed(releaseType, "test-cp-uxp", "uxp-release", obj{"status": obj{"atProvider": obj{"state": "failed"}}}),
+				observed(objectType, "test-cp-backup-restore", "backup-restore", obj{
+					"spec":   policies(list{"Observe", "Create"}),
+					"status": obj{"atProvider": obj{"manifest": obj{"status": obj{"phase": "Completed"}}}},
+				}),
+			},
+			expected: list{expect(objectType, "test-cp-backup-restore", policies(observePolicies))},
+		},
+
+		// Someone deleted the finished Restore in the cluster. Another one would put the old state back.
+		{
+			name: "install-from-restore-deleted",
+			xr:   xr(obj{"backup": installFrom}),
+			observed: append(withBackupAccess(),
+				observed(objectType, "test-cp-backup-restore", "backup-restore", obj{"spec": policies(observePolicies)})),
+			expected: list{expect(objectType, "test-cp-backup-restore", policies(observePolicies))},
+		},
+
+		// A control plane that is torn down isn't restored first.
+		{
+			name:     "install-from-deprovision",
+			xr:       xr(obj{"backup": installFrom, "managementMode": "Deprovision"}),
+			observed: withBackupAccess(),
+			expected: list{composesBackup(ref{objectType, "test-cp-backup-source-config"})},
+		},
 	}
+}
+
+// installFrom restores from another bucket than the control plane's own, which is in another region than its cluster.
+var installFrom = merge(backupOn, obj{
+	"bucketRegion": "us-west-2",
+	"installFrom":  obj{"location": "arn:aws:s3:::old-cp-bucket", "name": "old-cp-backup-002"},
+})
+
+var sourceConfig = obj{
+	"apiVersion": "admin.uxp.upbound.io/v1beta1",
+	"kind":       "BackupConfig",
+	"metadata":   obj{"name": "test-cp-backup-source"},
+	"spec": obj{"objectStorage": obj{
+		"provider":    "AWS",
+		"bucket":      "old-cp-bucket",
+		"credentials": obj{"source": "InjectedIdentity"},
+		"config":      obj{"endpoint": "s3.amazonaws.com"},
+	}},
+}
+
+func restoreOf(config, backup string) obj {
+	return obj{
+		"apiVersion": "admin.uxp.upbound.io/v1beta1",
+		"kind":       "Restore",
+		"metadata":   obj{"name": "test-cp-restore"},
+		"spec":       obj{"configRef": obj{"name": config}, "backupName": backup},
+	}
+}
+
+const (
+	ownBucketStatement = `{"Effect": "Allow", ` +
+		`"Action": ["s3:ListBucket", "s3:GetObject", "s3:PutObject", "s3:DeleteObject"], ` +
+		`"Resource": ["arn:aws:s3:::my-backup-bucket", "arn:aws:s3:::my-backup-bucket/*"]}`
+	ownBucketPolicy = `{"Version": "2012-10-17", "Statement": [` + ownBucketStatement + `]}`
+	// The source is only read.
+	sourceBucketPolicy = `{"Version": "2012-10-17", "Statement": [` + ownBucketStatement + `, {"Effect": "Allow", ` +
+		`"Action": ["s3:ListBucket", "s3:GetBucketLocation", "s3:GetObject"], ` +
+		`"Resource": ["arn:aws:s3:::old-cp-bucket", "arn:aws:s3:::old-cp-bucket/*"]}]}`
+)
+
+// withBackupAccess is a control plane whose UXP runs with the role for the backups, but for the resources missing.
+func withBackupAccess(missing ...string) list {
+	out := list{
+		observedCluster(obj{
+			"clusterArn":    "arn:aws:eks:us-east-1:123456789012:cluster/test-cp-abc12345",
+			"oidcIssuerUrl": "https://oidc.eks.us-east-1.amazonaws.com/id/ABC123XYZ",
+		}),
+		observed(releaseType, "test-cp-uxp", "uxp-release", obj{
+			"spec":   uxpManagerValues(obj{"customAnnotations": roleAnnotation("arn:aws:iam::123456789012:role/test-cp-backup-irsa")}),
+			"status": deployed,
+		}),
+	}
+	ready := obj{"status": obj{"conditions": list{isReady()}}}
+	if !slices.Contains(missing, "backup-policy-attachment") {
+		out = append(out, observed(roleAttachmentType, "test-cp-backup-attach", "backup-policy-attachment", ready))
+	}
+	return append(out,
+		observed(objectType, "test-cp-backup-config", "backup-config", ready),
+		observed(objectType, "test-cp-backup-source-config", "backup-source-config", ready))
+}
+
+// composesBackup expects the XR to compose the smallest control plane, its backup with access to the bucket, and more.
+func composesBackup(more ...ref) obj {
+	return expectXR(composes(resourceRefs(slices.Concat(smallest, []ref{
+		{bucketType, "test-cp-backup-bucket"},
+		{objectType, "test-cp-backup-config"},
+		{objectType, "test-cp-backup-rbac"},
+		{objectType, "test-cp-backup-rbac-binding"},
+		{oidcProviderType, "test-cp-oidc"},
+		{roleType, "test-cp-backup-irsa"},
+		{policyType, "test-cp-backup-s3"},
+		{roleAttachmentType, "test-cp-backup-attach"},
+		{objectType, "test-cp-backup-sa"},
+		{objectType, "test-cp-controller-restart"},
+	}, more))))
 }
 
 // exactValues expects the complete values of a release, and nothing about the rest of its forProvider.

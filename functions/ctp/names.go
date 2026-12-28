@@ -54,7 +54,9 @@ const (
 	keyBackupPolicyAttachment resource.Name = "backup-policy-attachment"
 	keyBackupServiceAccount   resource.Name = "backup-sa"
 	keyControllerRestart      resource.Name = "controller-restart"
-	keyBackupRestore          resource.Name = "backup-restore"
+
+	keyBackupSourceConfig resource.Name = "backup-source-config"
+	keyBackupRestore      resource.Name = "backup-restore"
 
 	keyLicenseSecret resource.Name = "uxp-license-secret"
 	keyLicense       resource.Name = "uxp-license"
@@ -141,7 +143,9 @@ var identities = map[resource.Name]identity{
 	keyBackupPolicyAttachment: {iamAPI, "RolePolicyAttachment", "backup-attach"},
 	keyBackupServiceAccount:   {kubernetesAPI, "Object", "backup-sa"},
 	keyControllerRestart:      {kubernetesAPI, "Object", "controller-restart"},
-	keyBackupRestore:          {kubernetesAPI, "Object", "backup-restore"},
+
+	keyBackupSourceConfig: {kubernetesAPI, "Object", "backup-source-config"},
+	keyBackupRestore:      {kubernetesAPI, "Object", "backup-restore"},
 
 	keyLicenseSecret: {kubernetesAPI, "Object", "uxp-license-secret"},
 	keyLicense:       {kubernetesAPI, "Object", "uxp-license"},

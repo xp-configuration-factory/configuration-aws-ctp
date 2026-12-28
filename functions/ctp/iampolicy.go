@@ -45,10 +45,18 @@ func serviceAccountTrustPolicy(oidcProviderARN, oidcHost, namespace, serviceAcco
 		oidcProviderARN, oidcHost+":sub", "system:serviceaccount:"+namespace+":"+serviceAccount)
 }
 
-// bucketPolicy lets a role read and write the objects of one bucket.
-func bucketPolicy(bucket string) string {
+// bucketPolicy lets a role read and write the objects of one bucket, and only
+// read those of source, unless that is empty.
+func bucketPolicy(bucket, source string) string {
+	statements := bucketStatement(bucket, `"s3:ListBucket", "s3:GetObject", "s3:PutObject", "s3:DeleteObject"`)
+	if source != "" {
+		// The region of this bucket isn't known: see backupConfig.
+		statements += ", " + bucketStatement(source, `"s3:ListBucket", "s3:GetBucketLocation", "s3:GetObject"`)
+	}
+	return `{"Version": "2012-10-17", "Statement": [` + statements + `]}`
+}
+
+func bucketStatement(bucket, actions string) string {
 	arn := "arn:aws:s3:::" + bucket
-	return fmt.Sprintf(`{"Version": "2012-10-17", "Statement": [{"Effect": "Allow", `+
-		`"Action": ["s3:ListBucket", "s3:GetObject", "s3:PutObject", "s3:DeleteObject"], "Resource": [%q, %q]}]}`,
-		arn, arn+"/*")
+	return fmt.Sprintf(`{"Effect": "Allow", "Action": [%s], "Resource": [%q, %q]}`, actions, arn, arn+"/*")
 }

@@ -17,7 +17,7 @@ The composition function of `ControlPlane`. Both compositions run it: `apis/ctp/
 | `compose.go` | the components, the decorators, and how they are run |
 | `names.go` | composition resource name, kind and `metadata.name` of every resource |
 | `network.go`, `cluster.go`, `uxp.go`, `certmanager.go` | what every control plane has |
-| `backup.go`, `backupaccess.go`, `license.go`, `licenseguard.go`, `podautoscaler.go`, `knative.go`, `runtimeconfig.go` | the options of UXP |
+| `backup.go`, `backupaccess.go`, `restore.go`, `license.go`, `licenseguard.go`, `podautoscaler.go`, `knative.go`, `runtimeconfig.go` | the options of UXP |
 | `loadbalancercontroller.go`, `envoygateway.go`, `k8gb.go`, `argocd.go` | the add-ons that serve traffic, and what they share |
 | `iam.go`, `iampolicy.go`, `lb-controller-policy.json` | the IAM resources and their documents |
 | `imports.go`, `importfilters.go` | finding the AWS resources that an earlier control plane left behind |

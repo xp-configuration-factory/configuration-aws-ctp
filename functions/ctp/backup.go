@@ -5,6 +5,7 @@ import (
 
 	"github.com/crossplane/function-sdk-go/resource"
 
+	kubernetesv1alpha1 "dev.upbound.io/models/io/crossplane/m/kubernetes/v1alpha1"
 	s3v1beta1 "dev.upbound.io/models/io/upbound/m/aws/s3/v1beta1"
 )
 
@@ -20,13 +21,8 @@ func (backup) Build(in *input) (built, error) {
 		return built{}, nil
 	}
 	models := map[resource.Name]any{
-		keyBackupBucket: backupBucket(in),
-		keyBackupConfig: object(in, map[string]any{
-			"apiVersion": backupAPI,
-			"kind":       "BackupConfig",
-			"metadata":   map[string]any{"name": backupConfigName(in)},
-			"spec":       map[string]any{"objectStorage": backupStorage(in, in.backup.bucket)},
-		}),
+		keyBackupBucket:      backupBucket(in),
+		keyBackupConfig:      backupConfig(in, backupConfigName(in), in.backup.bucket, in.backup.bucketRegion),
 		keyBackupRBAC:        object(in, storeConfigsRole()),
 		keyBackupRBACBinding: object(in, storeConfigsRoleBinding()),
 	}
@@ -72,18 +68,28 @@ func backupBucket(in *input) *s3v1beta1.Bucket {
 	}
 }
 
-// backupStorage is a bucket the way UXP names it. The S3 client fails without
-// an endpoint. InjectedIdentity is the role of UXP's controller.
-func backupStorage(in *input, bucket string) map[string]any {
-	return map[string]any{
-		"provider":    "AWS",
-		"bucket":      bucket,
-		"credentials": map[string]any{"source": "InjectedIdentity"},
-		"config": map[string]any{
-			"endpoint": "s3.amazonaws.com",
-			"region":   in.backup.bucketRegion,
-		},
+// backupConfig tells UXP where a bucket is. The S3 client fails without an
+// endpoint, and with a region that isn't the bucket's. Without any region it
+// asks S3 for it, which takes s3:GetBucketLocation. InjectedIdentity is the role
+// of UXP's controller.
+func backupConfig(in *input, name, bucket, region string) *kubernetesv1alpha1.Object {
+	config := map[string]any{"endpoint": "s3.amazonaws.com"}
+	if region != "" {
+		config["region"] = region
 	}
+	return object(in, map[string]any{
+		"apiVersion": backupAPI,
+		"kind":       "BackupConfig",
+		"metadata":   map[string]any{"name": name},
+		"spec": map[string]any{
+			"objectStorage": map[string]any{
+				"provider":    "AWS",
+				"bucket":      bucket,
+				"credentials": map[string]any{"source": "InjectedIdentity"},
+				"config":      config,
+			},
+		},
+	})
 }
 
 const storeConfigsRoleName = "upbound-backup-storeconfigs"
