@@ -34,6 +34,9 @@ func (backup) Build(in *input) (built, error) {
 			"spec": map[string]any{
 				"schedule":  in.backup.schedule,
 				"configRef": map[string]any{"name": backupConfigName(in)},
+				// A Restore in a backup can run again in the control plane that
+				// is restored from it, and put an older state back.
+				"excludedResources": []any{"restores.admin.uxp.upbound.io"},
 			},
 		})
 	}

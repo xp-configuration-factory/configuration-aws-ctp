@@ -225,6 +225,12 @@ backup:
 - **The result** is in the new cluster: `kubectl get restores.admin.uxp.upbound.io`. The
   `ControlPlane` becomes Ready when the `Restore` exists, not when it has completed. Then remove
   `installFrom`: that takes the access to the old bucket away and leaves the `Restore` as it is.
+- **It isn't passed on.** The `BackupSchedule` excludes UXP's `Restore` objects, because a restore
+  from a backup that has one can run it again. A backup from before this exclusion can still have
+  one, and so can a `Backup` that you create yourself without
+  `excludedResources: ["restores.admin.uxp.upbound.io"]`.
+  [UXP 2.2.7-up.2, 2.3.7-up.2 and 2.4.3-up.2](https://docs.upbound.io/reference/release-notes/uxp/)
+  and later leave them out of every backup, and skip them when restoring an older one.
 
 UXP enterprise features (`license`, `knative`, `providerVerticalPodAutoscaling`) require a UXP
 license Secret on the management cluster. Licenses may not be re-used across UXP clusters
