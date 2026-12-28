@@ -1,0 +1,234 @@
+package main
+
+import (
+	"cmp"
+	"fmt"
+	"strings"
+	"time"
+
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+
+	"github.com/crossplane/crossplane-runtime/v2/pkg/fieldpath"
+	"github.com/crossplane/function-sdk-go/errors"
+	fnv1 "github.com/crossplane/function-sdk-go/proto/v1"
+	"github.com/crossplane/function-sdk-go/request"
+	"github.com/crossplane/function-sdk-go/resource"
+
+	awsv1alpha1 "dev.upbound.io/models/io/upbound/platform/aws/v1alpha1"
+)
+
+const defaultNamespace = "default"
+
+// lookupControlPlanes is the name of the lookup for the ControlPlanes of the
+// management cluster.
+const lookupControlPlanes = "allControlPlanes"
+
+// input is everything a run needs, read once from the request and never
+// changed.
+type input struct {
+	*parameters
+
+	namespace string // the XR's
+	observed  map[resource.Name]resource.ObservedComposed
+
+	deployed map[resource.Name]bool // the Releases whose chart is deployed
+	ready    map[resource.Name]bool // the resources with the condition Ready
+
+	// What the Network and the EKS report. All are empty until they do.
+	vpcID               string
+	clusterName         string
+	accountID           string
+	runningInstanceType string
+
+	// The access of the backups to their bucket. All are empty until the EKS
+	// reports the cluster's OIDC issuer and its account, and without backups.
+	oidcHost        string
+	oidcProviderARN string
+	backupRoleARN   string
+
+	// Knative Serving can be installed once cert-manager and the operator, which
+	// bring its CRDs, are deployed.
+	knativeInstallable bool
+	knativeServes      bool
+
+	// licenseHolder is the other ControlPlane that has the requested license, as
+	// namespace/name, or empty.
+	licenseHolder string
+	// installedLicense is the Secret to install the license from, or nil.
+	installedLicense *secretRef
+	// licensed is false while a requested license isn't applied: the features
+	// that need one wait for it.
+	licensed bool
+
+	k8gbPeerGeoTags string // comma-separated
+	k8gbEIPs        []elasticIP
+	coreDNSEndpoint string
+	k8gbNudge       nudge
+
+	discoveredNames map[string]string // external names, by composition resource name
+
+	lookups map[string]*fnv1.ResourceSelector
+}
+
+func newInput(req *fnv1.RunFunctionRequest, now time.Time) (*input, error) {
+	oxr, err := request.GetObservedCompositeResource(req)
+	if err != nil {
+		return nil, errors.Wrap(err, "cannot get observed composite resource")
+	}
+	p, err := readParameters(oxr)
+	if err != nil {
+		return nil, err
+	}
+	observed, err := request.GetObservedComposedResources(req)
+	if err != nil {
+		return nil, errors.Wrap(err, "cannot get observed composed resources")
+	}
+	required, err := request.GetRequiredResources(req)
+	if err != nil {
+		return nil, errors.Wrap(err, "cannot get required resources")
+	}
+	found, err := readDiscovery(req)
+	if err != nil {
+		return nil, err
+	}
+
+	in := &input{
+		parameters: p,
+		namespace:  cmp.Or(oxr.Resource.GetNamespace(), defaultNamespace),
+		observed:   observed,
+		deployed:   map[resource.Name]bool{},
+		ready:      map[resource.Name]bool{},
+	}
+	for name, o := range observed {
+		in.deployed[name] = in.observedString(name, "status.atProvider.state") == "deployed"
+		in.ready[name] = hasTrueCondition(o.Resource.Object, "status.conditions", "Ready")
+	}
+	in.readCluster()
+	in.knativeInstallable = in.deployed[keyCertManagerRelease] && in.deployed[keyKnativeOperatorRelease]
+	in.knativeServes = in.knativeInstallable && in.exists(keyKnativeServing) &&
+		hasTrueCondition(observed[keyKnativeServing].Resource.Object, "status.atProvider.manifest.status.conditions", "Ready")
+
+	if p.license != nil || p.k8gb.enabled {
+		// Every ControlPlane in every namespace. The empty set of labels is
+		// explicit: a selector without any criterion is invalid.
+		in.lookups = map[string]*fnv1.ResourceSelector{lookupControlPlanes: {
+			ApiVersion: oxr.Resource.GetAPIVersion(),
+			Kind:       oxr.Resource.GetKind(),
+			Match:      &fnv1.ResourceSelector_MatchLabels{MatchLabels: &fnv1.MatchLabels{}},
+		}}
+	}
+	var controlPlanes []*unstructured.Unstructured
+	for _, r := range required[lookupControlPlanes] {
+		controlPlanes = append(controlPlanes, r.Resource)
+	}
+	in.readLicense(&oxr.Resource.Unstructured, controlPlanes)
+	in.readK8gb(controlPlanes, now)
+
+	// Deterministic naming makes the cluster's name known before the cluster
+	// reports it. The discovery needs it from the first reconcile on: see
+	// taggedNames.
+	clusterName := in.clusterName
+	if clusterName == "" && p.naming == string(awsv1alpha1.ControlPlaneSpecParametersNamingDeterministic) {
+		clusterName = p.id + "-eks"
+	}
+	in.discoveredNames = found.externalNames(in, clusterName)
+	return in, nil
+}
+
+func readParameters(oxr *resource.Composite) (*parameters, error) {
+	var spec struct {
+		Spec struct {
+			Parameters awsv1alpha1.ControlPlaneSpecParameters `json:"parameters"`
+		} `json:"spec"`
+	}
+	if err := convertViaJSON(&spec, oxr.Resource); err != nil {
+		return nil, errors.Wrap(err, "cannot convert composite resource")
+	}
+	return parseParameters(&spec.Spec.Parameters)
+}
+
+// readCluster reads what the Network and the EKS report.
+func (in *input) readCluster() {
+	in.vpcID = in.observedString(keyNetwork, "status.vpcId")
+	in.runningInstanceType = in.observedString(keyCluster, "status.eks.nodeGroup.instanceType")
+
+	// arn:aws:eks:<region>:<account>:cluster/<name>
+	arn := strings.Split(in.observedString(keyCluster, "status.eks.clusterArn"), ":")
+	if len(arn) >= 6 {
+		if _, name, ok := strings.Cut(arn[5], "/"); ok {
+			in.clusterName, in.accountID = name, arn[4]
+		}
+	}
+
+	if !in.backup.enabled {
+		return
+	}
+	in.oidcHost = strings.ReplaceAll(in.observedString(keyCluster, "status.eks.oidcIssuerUrl"), "https://", "")
+	if in.oidcHost != "" && in.accountID != "" {
+		in.oidcProviderARN = fmt.Sprintf("arn:aws:iam::%s:oidc-provider/%s", in.accountID, in.oidcHost)
+		in.backupRoleARN = in.roleARN(keyBackupRole)
+	}
+}
+
+// roleARN is the ARN of a role that is composed here, whose name in AWS is its
+// name in Kubernetes.
+func (in *input) roleARN(key resource.Name) string {
+	return fmt.Sprintf("arn:aws:iam::%s:role/%s", in.accountID, in.objectName(key))
+}
+
+func (in *input) policyARN(key resource.Name) string {
+	return fmt.Sprintf("arn:aws:iam::%s:policy/%s", in.accountID, in.objectName(key))
+}
+
+func (in *input) exists(name resource.Name) bool {
+	_, ok := in.observed[name]
+	return ok
+}
+
+// observedString is empty when the resource or the field isn't there.
+func (in *input) observedString(name resource.Name, path string) string {
+	if !in.exists(name) {
+		return ""
+	}
+	return stringAt(in.observed[name].Resource.Object, path)
+}
+
+// observedManifest is the object in the cluster that an Object has read, or nil.
+func (in *input) observedManifest(name resource.Name) map[string]any {
+	if !in.exists(name) {
+		return nil
+	}
+	v, _ := fieldpath.Pave(in.observed[name].Resource.Object).GetValue("status.atProvider.manifest")
+	m, _ := v.(map[string]any)
+	return m
+}
+
+// stringAt is empty when the field isn't there.
+func stringAt(object map[string]any, path string) string {
+	s, _ := fieldpath.Pave(object).GetString(path)
+	return s
+}
+
+func hasTrueCondition(object map[string]any, path, conditionType string) bool {
+	v, _ := fieldpath.Pave(object).GetValue(path)
+	conditions, _ := v.([]any)
+	for _, c := range conditions {
+		if m, _ := c.(map[string]any); m["type"] == conditionType && m["status"] == "True" {
+			return true
+		}
+	}
+	return false
+}
+
+// waitsForDeployment is the message of a gate that a Release opens.
+func waitsForDeployment(what string, releases ...resource.Name) string {
+	var names []string
+	for _, r := range releases {
+		names = append(names, string(r))
+	}
+	verb := "is"
+	if len(names) > 1 {
+		verb = "are"
+	}
+	return fmt.Sprintf("%s: composed once %s %s deployed", what, strings.Join(names, " and "), verb)
+}
