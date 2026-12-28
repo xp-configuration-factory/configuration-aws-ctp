@@ -44,7 +44,9 @@ type input struct {
 	// reports the cluster's OIDC issuer and its account, and without backups.
 	oidcHost        string
 	oidcProviderARN string
-	backupRoleARN   string
+	// backupRoleARN stays once uxp-release has it, also while the EKS doesn't
+	// report the cluster: UXP's controller restarts whenever it changes there.
+	backupRoleARN string
 
 	// Knative Serving can be installed once cert-manager and the operator, which
 	// bring its CRDs, are deployed.
@@ -167,6 +169,9 @@ func (in *input) readCluster() {
 	if in.oidcHost != "" && in.accountID != "" {
 		in.oidcProviderARN = fmt.Sprintf("arn:aws:iam::%s:oidc-provider/%s", in.accountID, in.oidcHost)
 		in.backupRoleARN = in.roleARN(keyBackupRole)
+	} else {
+		in.backupRoleARN = in.observedString(keyUXPRelease,
+			"spec.forProvider.values.upbound.manager.customAnnotations["+roleARNAnnotation+"]")
 	}
 }
 

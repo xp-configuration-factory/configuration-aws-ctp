@@ -211,8 +211,9 @@ func addCluster(c *catalog) {
 		"wait":                true,
 		"waitTimeout":         "20m",
 		"values": obj{"upbound": obj{"manager": obj{
-			"metering": uxpMetering,
-			"args":     list{"--enable-provider-vpa"},
+			"metering":          uxpMetering,
+			"args":              list{"--enable-provider-vpa"},
+			"customAnnotations": fullBackupRole,
 		}}},
 	}, withSpec("forProvider.chart.version", "2.3.0-up.2"))
 	c.chart("certmanager-release", "my-ctp-certmanager", "cert-manager", "https://charts.jetstack.io", obj{
@@ -222,6 +223,9 @@ func addCluster(c *catalog) {
 		"set":                 list{obj{"name": "crds.enabled", "value": "true"}},
 	})
 }
+
+// fullBackupRole is known once the EKS reports the cluster.
+var fullBackupRole = roleAnnotation("arn:aws:iam::123456789012:role/my-ctp-backup-irsa")
 
 var uxpMetering = obj{"podSecurityContext": obj{"fsGroup": 65532, "fsGroupChangePolicy": "OnRootMismatch"}}
 

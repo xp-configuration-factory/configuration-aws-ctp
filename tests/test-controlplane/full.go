@@ -305,7 +305,7 @@ func fullCases() []testCase {
 		releaseFailed("full-argocd-failed", "argocd-release", behindArgoCD),
 		// UXP loses the arguments of the licensed features, but its configuration keeps them.
 		gateClosed("full-license-not-ready", "uxp-license", nil, behindLicense,
-			whole("uxp-release", markedReady, withSpec(uxpManager, obj{"metering": uxpMetering})),
+			whole("uxp-release", markedReady, withSpec(uxpManager, obj{"metering": uxpMetering, "customAnnotations": fullBackupRole})),
 			whole("upbound-runtime-config", bothCapabilities)),
 	}
 }

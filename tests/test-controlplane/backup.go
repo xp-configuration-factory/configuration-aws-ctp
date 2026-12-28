@@ -1,6 +1,9 @@
 package main
 
 func backupCases() []testCase {
+	const roleARN = "arn:aws:iam::123456789012:role/test-cp-backup-irsa"
+	// The chart hands customAnnotations on to the ServiceAccount and to the pods of UXP's controller.
+	withRole := uxpManagerValues(obj{"metering": uxpMetering, "customAnnotations": roleAnnotation(roleARN)})
 	return []testCase{
 		{
 			name: "backup-enabled",
@@ -19,6 +22,8 @@ func backupCases() []testCase {
 						"namespace": "crossplane-system",
 					}},
 				})),
+				// The cluster's ARN isn't known yet, so neither is the role's.
+				expect(releaseType, "test-cp-uxp", exactValues(uxpManagerValues(obj{"metering": uxpMetering}))),
 			},
 		},
 
@@ -63,6 +68,7 @@ func backupCases() []testCase {
 				deployedChart("test-cp-uxp", "uxp-release", "crossplane", "oci://xpkg.upbound.io/upbound", "2.2.1-up.1"),
 			},
 			expected: list{
+				expect(releaseType, "test-cp-uxp", exactValues(withRole)),
 				expect(objectType, "test-cp-backup-sa", manifest(obj{
 					"kind":     "ServiceAccount",
 					"metadata": obj{"name": "upbound-controller-manager", "namespace": "crossplane-system"},
@@ -71,6 +77,49 @@ func backupCases() []testCase {
 					"kind":     "Deployment",
 					"metadata": obj{"name": "upbound-controller-manager", "namespace": "crossplane-system"},
 				})),
+			},
+		},
+
+		// The EKS doesn't report the cluster's ARN for a reconcile. The release keeps the role: without it the chart
+		// would restart UXP's controller, and again once the ARN is back.
+		{
+			name: "backup-cluster-arn-gone",
+			xr:   xr(obj{"backup": backupOn}),
+			observed: list{
+				observedCluster(obj{}),
+				observed(releaseType, "test-cp-uxp", "uxp-release", obj{"spec": withRole, "status": deployed}),
+			},
+			expected: list{expect(releaseType, "test-cp-uxp", exactValues(withRole))},
+		},
+
+		// The same with the OIDC issuer still there, which keeps the ServiceAccount composed. It has the role too, not an
+		// empty one.
+		{
+			name: "backup-cluster-arn-gone-issuer-known",
+			xr:   xr(obj{"backup": backupOn}),
+			observed: list{
+				observedCluster(obj{"oidcIssuerUrl": "https://oidc.eks.us-east-1.amazonaws.com/id/ABC123XYZ"}),
+				observed(releaseType, "test-cp-uxp", "uxp-release", obj{"spec": withRole, "status": deployed}),
+			},
+			expected: list{
+				expect(releaseType, "test-cp-uxp", exactValues(withRole)),
+				expect(objectType, "test-cp-backup-sa", manifest(obj{"metadata": obj{"annotations": roleAnnotation(roleARN)}})),
+			},
+		},
+
+		// Without backups the role goes from the release.
+		{
+			name: "backup-turned-off",
+			xr:   xr(obj{"backup": obj{"enabled": "no"}}),
+			observed: list{
+				observedCluster(obj{
+					"clusterArn":    "arn:aws:eks:us-east-1:123456789012:cluster/test-cp-abc12345",
+					"oidcIssuerUrl": "https://oidc.eks.us-east-1.amazonaws.com/id/ABC123XYZ",
+				}),
+				observed(releaseType, "test-cp-uxp", "uxp-release", obj{"spec": withRole, "status": deployed}),
+			},
+			expected: list{
+				expect(releaseType, "test-cp-uxp", exactValues(uxpManagerValues(obj{"metering": uxpMetering}))),
 			},
 		},
 
@@ -92,4 +141,9 @@ func backupCases() []testCase {
 			},
 		},
 	}
+}
+
+// exactValues expects the complete values of a release, and nothing about the rest of its forProvider.
+func exactValues(spec obj) obj {
+	return forProvider(obj{"values": exact(spec["forProvider"].(obj)["values"])})
 }

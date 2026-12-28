@@ -168,8 +168,14 @@ func composes(refs list) obj  { return obj{"spec": obj{"crossplane": obj{"resour
 func policies(p list) obj     { return obj{"managementPolicies": p} }
 func conditions(c ...any) obj { return status(obj{"conditions": list(c)}) }
 func uxpManagerArgs(a list) obj {
-	return forProvider(obj{"values": obj{"upbound": obj{"manager": obj{"args": a}}}})
+	return uxpManagerValues(obj{"args": a})
 }
+func uxpManagerValues(m obj) obj {
+	return forProvider(obj{"values": obj{"upbound": obj{"manager": m}}})
+}
+
+// roleAnnotation gives a pod of the annotated service account its IAM role.
+func roleAnnotation(arn string) obj { return obj{"eks.amazonaws.com/role-arn": arn} }
 
 // identityTags are what an import finds an AWS resource by.
 func identityTags(id, resource string) obj {

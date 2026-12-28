@@ -15,6 +15,10 @@ const (
 	uxpController = "upbound-controller-manager"
 )
 
+// roleARNAnnotation on a service account is the IAM role that EKS gives a pod
+// of it, when the pod is created.
+const roleARNAnnotation = "eks.amazonaws.com/role-arn"
+
 // uxp is Upbound Crossplane in the cluster.
 type uxp struct{ noValidate }
 
@@ -29,6 +33,11 @@ func (uxp) Build(in *input) (built, error) {
 	}
 	if args := featureArgs(in); len(args) > 0 {
 		manager["args"] = args
+	}
+	if in.backupRoleARN != "" {
+		// The chart sets these on the controller's service account and on its pod
+		// template, so the upgrade that adds the role also replaces the pod.
+		manager["customAnnotations"] = map[string]any{roleARNAnnotation: in.backupRoleARN}
 	}
 	resources, err := toComposedResources(in, map[resource.Name]any{
 		keyUXPRelease: release(in, readyOnceDeployed(in, keyUXPRelease), &helmv1beta1.ReleaseSpecForProvider{

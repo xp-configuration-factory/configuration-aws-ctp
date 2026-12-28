@@ -40,16 +40,17 @@ func (backupAccess) Build(in *input) (built, error) {
 			// By name: a selector could find the policy of the load balancer controller.
 			PolicyArnRef: &iamv1beta1.RolePolicyAttachmentSpecForProviderPolicyArnRef{Name: ptr.To(in.objectName(keyBackupPolicy))},
 		}),
-		// These two patch what the chart of UXP installed: the first gives the
-		// controller its role, the second is meant to restart it, so that its pod
-		// gets a token for the role.
+		// These two patch what the chart of UXP installed. Neither is needed for
+		// the role: the values of uxp-release set it and replace the pod, which the
+		// second never did. They stay because in mode Full an Object that is no
+		// longer composed deletes its target, here UXP's controller.
 		keyBackupServiceAccount: object(in, map[string]any{
 			"apiVersion": "v1",
 			"kind":       "ServiceAccount",
 			"metadata": map[string]any{
 				"name":        uxpController,
 				"namespace":   uxpNamespace,
-				"annotations": map[string]any{"eks.amazonaws.com/role-arn": in.backupRoleARN},
+				"annotations": map[string]any{roleARNAnnotation: in.backupRoleARN},
 			},
 		}),
 		keyControllerRestart: object(in, map[string]any{
