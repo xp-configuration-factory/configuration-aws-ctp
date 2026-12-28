@@ -36,8 +36,9 @@ func (backupAccess) Build(in *input) (built, error) {
 			serviceAccountTrustPolicy(in.oidcProviderARN, in.oidcHost, uxpNamespace, uxpController)),
 		keyBackupPolicy: iamPolicy(in, keyBackupPolicy, bucketPolicy(in.backup.bucket)),
 		keyBackupPolicyAttachment: rolePolicyAttachment(in, &iamv1beta1.RolePolicyAttachmentSpecForProvider{
-			RoleRef:           &iamv1beta1.RolePolicyAttachmentSpecForProviderRoleRef{Name: ptr.To(in.objectName(keyBackupRole))},
-			PolicyArnSelector: &iamv1beta1.RolePolicyAttachmentSpecForProviderPolicyArnSelector{MatchControllerRef: ptr.To(true)},
+			RoleRef: &iamv1beta1.RolePolicyAttachmentSpecForProviderRoleRef{Name: ptr.To(in.objectName(keyBackupRole))},
+			// By name: a selector could find the policy of the load balancer controller.
+			PolicyArnRef: &iamv1beta1.RolePolicyAttachmentSpecForProviderPolicyArnRef{Name: ptr.To(in.objectName(keyBackupPolicy))},
 		}),
 		// These two patch what the chart of UXP installed: the first gives the
 		// controller its role, the second is meant to restart it, so that its pod

@@ -310,8 +310,8 @@ func addBackupAccess(c *catalog) {
 			`"Resource": ["arn:aws:s3:::my-ctp-backups", "arn:aws:s3:::my-ctp-backups/*"]}]}`,
 	})
 	c.inAWS("backup-policy-attachment", ref{roleAttachmentType, "my-ctp-backup-attach"}, obj{
-		"roleRef":           obj{"name": "my-ctp-backup-irsa"},
-		"policyArnSelector": obj{"matchControllerRef": true},
+		"roleRef":      obj{"name": "my-ctp-backup-irsa"},
+		"policyArnRef": obj{"name": "my-ctp-backup-s3"},
 	})
 	c.inCluster("backup-sa", "my-ctp-backup-sa", obj{
 		"apiVersion": "v1",
