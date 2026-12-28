@@ -72,7 +72,6 @@ spec:
                         default: t3.small
                     required:
                     - count
-                    - instanceType
                   network:
                     type: object
                     description: >-
