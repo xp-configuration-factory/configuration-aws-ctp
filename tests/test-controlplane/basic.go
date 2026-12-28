@@ -118,9 +118,9 @@ func basicCases() []testCase {
 					),
 				},
 				// The complete composed set. assertResources checks only what it names, so this list (exact length,
-				// sorted by apiVersion, kind and name) is what catches a surplus resource. The status is complete too.
+				// sorted by apiVersion, kind and name) is what catches a surplus resource. The status is complete too: it has
+				// no created, as the XR has no creationTimestamp.
 				expectXR(merge(composes(resourceRefs(smallest)), obj{"status": obj{"controlplane": exact(obj{
-					"created":   "",
 					"uxp":       obj{"version": "2.2.1-up.1", "ready": false},
 					"resources": obj{"total": 0, "synced": 0, "ready": 0, "syncedAndReady": 0},
 					"nodes":     obj{"instanceType": "t3.small"},
@@ -175,7 +175,6 @@ func basicCases() []testCase {
 			expected: list{
 				expect(eksType, "test-cp", parameters(obj{"nodes": obj{"count": 2, "instanceType": "t3.small"}})),
 				expectXR(merge(composes(resourceRefs(smallest)), obj{"status": obj{"controlplane": exact(obj{
-					"created":                        "",
 					"uxp":                            obj{"version": "2.2.1-up.1", "ready": false},
 					"resources":                      obj{"total": 1, "synced": 0, "ready": 0, "syncedAndReady": 0},
 					"nodes":                          obj{"instanceType": "t3.small", "currentInstanceType": "t3.large"},

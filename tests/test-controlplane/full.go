@@ -213,13 +213,14 @@ var gates = []string{
 }
 
 const (
-	fullNSName = "gslb-ns-eu-one-gslb-apps.example.org"
+	fullNSName  = "gslb-ns-eu-one-gslb-apps.example.org"
+	fullCreated = "2026-04-30T09:15:42Z"
 
 	uxpManager = "forProvider.values.upbound.manager"
 )
 
 var settledStatus = obj{
-	"created": "",
+	"created": fullCreated,
 	"uxp":     obj{"version": "2.3.0-up.2", "ready": true},
 	"backup": obj{
 		"enabled":        "yes",
@@ -255,7 +256,7 @@ var settledStatus = obj{
 func fullCase(name string, params obj, observed, expected list) testCase {
 	return testCase{
 		name:     name,
-		xr:       controlPlane(obj{"name": "my-xr", "namespace": fullNamespace}, merge(fullParameters, params)),
+		xr:       controlPlane(created("my-xr", fullNamespace, fullCreated), merge(fullParameters, params)),
 		observed: observed,
 		expected: expected,
 	}

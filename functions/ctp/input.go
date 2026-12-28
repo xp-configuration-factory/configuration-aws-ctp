@@ -30,6 +30,7 @@ type input struct {
 	*parameters
 
 	namespace string // the XR's
+	created   string // the XR's creationTimestamp, empty while it has none
 	observed  map[resource.Name]resource.ObservedComposed
 
 	deployed map[resource.Name]bool // the Releases whose chart is deployed
@@ -103,6 +104,7 @@ func newInput(req *fnv1.RunFunctionRequest, now time.Time) (*input, error) {
 	in := &input{
 		parameters: p,
 		namespace:  cmp.Or(oxr.Resource.GetNamespace(), defaultNamespace),
+		created:    stringAt(oxr.Resource.Object, "metadata.creationTimestamp"),
 		observed:   observed,
 		deployed:   map[resource.Name]bool{},
 		ready:      map[resource.Name]bool{},

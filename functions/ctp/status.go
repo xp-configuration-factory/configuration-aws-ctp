@@ -16,14 +16,15 @@ import (
 // by whoever delegates the zone.
 func statusOf(in *input) (map[string]any, error) {
 	status := awsv1alpha1.ControlPlaneStatusControlplane{
-		// Nothing says yet when the XR was created.
-		Created:    ptr.To(""),
 		Uxp:        &awsv1alpha1.ControlPlaneStatusControlplaneUxp{Version: ptr.To(in.uxpVersion), Ready: ptr.To(in.deployed[keyUXPRelease])},
 		Backup:     backupStatus(in),
 		Resources:  resourcesStatus(in),
 		Nodes:      &awsv1alpha1.ControlPlaneStatusControlplaneNodes{InstanceType: ptr.To(ptr.Deref(in.nodes.InstanceType, ""))},
 		K8Gb:       k8gbStatus(in),
 		Conditions: conditions(in),
+	}
+	if in.created != "" {
+		status.Created = ptr.To(in.created)
 	}
 	if in.runningInstanceType != "" {
 		status.Nodes.CurrentInstanceType = ptr.To(in.runningInstanceType)
