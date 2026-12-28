@@ -96,13 +96,27 @@ spec:
                           properties:
                             availabilityZone:
                               type: string
+                              description: >-
+                                Full name of the availability zone the subnet is created in,
+                                for example us-east-1a. The zone has to be in the region set
+                                in spec.parameters.region.
                             type:
                               type: string
+                              description: >-
+                                Whether the subnet is public or private. The EKS cluster and
+                                its nodes, the internet-facing load balancers and the k8gb
+                                Elastic IPs (one per public subnet) use the public subnets;
+                                without a public subnet, k8gb is not installed. Private
+                                subnets are tagged for internal load balancers.
                               enum:
                               - public
                               - private
                             cidrBlock:
                               type: string
+                              description: >-
+                                IPv4 CIDR block of the subnet, for example 192.168.0.0/19. It
+                                has to lie within vpcCidrBlock and must not overlap the CIDR
+                                block of another subnet.
                           required:
                           - availabilityZone
                           - type
@@ -116,6 +130,15 @@ spec:
                         description: Whether or not to bootstrap the access config values to the cluster.
                       authenticationMode:
                         type: string
+                        description: >-
+                          Where the cluster looks up which IAM principals may access its
+                          Kubernetes API. CONFIG_MAP accepts only the aws-auth ConfigMap in
+                          the cluster, API only the access entries managed through the EKS
+                          API, and API_AND_CONFIG_MAP both; for a principal in both, the
+                          access entry wins. iam.principalArn is granted access with an access
+                          entry, so it needs API or API_AND_CONFIG_MAP. On an existing cluster
+                          the mode only changes from CONFIG_MAP to API_AND_CONFIG_MAP to API,
+                          never back.
                         enum:
                         - CONFIG_MAP
                         - API
@@ -198,7 +221,10 @@ spec:
                             description: Name of the secret containing the UXP license JSON.
                           namespace:
                             type: string
-                            description: Namespace of the secret.
+                            description: >-
+                              Namespace on the management cluster that the Secret is read from,
+                              whatever namespace the ControlPlane itself is in. Only the key
+                              license.json of the Secret is copied into the new cluster.
                             default: default
                         required:
                         - name
@@ -460,6 +486,39 @@ spec:
                           instanceType when an in-place change was attempted - see the
                           NodeGroupTypeImmutable condition for remediation guidance.
                         type: string
+                  conditions:
+                    description: >-
+                      Conditions specific to this control plane, separate from the ones
+                      Crossplane reports in status.conditions. Ready is always listed; the
+                      others are listed only while they apply. NodeGroupTypeImmutable:
+                      nodes.instanceType was changed, which a running node group can't follow.
+                      LicenseConflict: another ControlPlane owns the license Secret.
+                      K8gbInstall: k8gb is enabled, but its installation is on hold.
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        type:
+                          description: >-
+                            What the condition is about: Ready, NodeGroupTypeImmutable,
+                            LicenseConflict or K8gbInstall.
+                          type: string
+                        status:
+                          description: >-
+                            "True" or "False". Ready is "True" when all resources composed so
+                            far are synced and ready. NodeGroupTypeImmutable and LicenseConflict are
+                            "True" while the problem exists, K8gbInstall is "False" while the
+                            installation is on hold.
+                          type: string
+                        reason:
+                          description: Short CamelCase reason for the status, for example Creating or DuplicateSecret.
+                          type: string
+                        message:
+                          description: >-
+                            Details for a human reader, for example how many resources are
+                            ready, which ControlPlane owns the license Secret, or what to
+                            change.
+                          type: string
             type: object
         required:
         - spec
