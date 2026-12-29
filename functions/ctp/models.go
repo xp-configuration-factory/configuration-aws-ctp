@@ -12,7 +12,6 @@ import (
 
 const (
 	externalNameAnnotation = "crossplane.io/external-name"
-	readyAnnotation        = "crossplane.io/ready"
 
 	ctpIDTag       = "upbound.io/ctp-id"
 	ctpResourceTag = "upbound.io/ctp-resource"
@@ -27,18 +26,10 @@ func annotated(annotations map[string]string) *metav1.ObjectMeta {
 	return &metav1.ObjectMeta{Annotations: &annotations}
 }
 
-// readyOnceDeployed marks a Release ready once its chart is deployed.
-// provider-helm can leave Ready at Unavailable after that, and
-// function-auto-ready would wait for it for ever. The annotation passes over that
-// without misrepresenting the state of the Release.
-func readyOnceDeployed(in *input, key resource.Name) map[string]string {
-	if !in.deployed[key] {
-		return map[string]string{}
-	}
-	return map[string]string{readyAnnotation: "True"}
-}
-
-// release is a Helm release in the control plane's cluster.
+// release is a Helm release in the control plane's cluster. function-auto-ready
+// takes it as ready once provider-helm sets its Ready condition to True. Being
+// deployed isn't enough: a release stays deployed when an upgrade fails early,
+// for example because the chart can't be pulled.
 func release(in *input, annotations map[string]string, forProvider *helmv1beta1.ReleaseSpecForProvider) *helmv1beta1.Release {
 	return &helmv1beta1.Release{
 		Metadata: annotated(annotations),

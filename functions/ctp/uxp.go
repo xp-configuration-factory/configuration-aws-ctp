@@ -42,7 +42,7 @@ func (uxp) Build(in *input) (built, error) {
 		manager["customAnnotations"] = map[string]any{roleARNAnnotation: in.backupRoleARN}
 	}
 	resources, err := toComposedResources(in, map[resource.Name]any{
-		keyUXPRelease: release(in, readyOnceDeployed(in, keyUXPRelease), &helmv1beta1.ReleaseSpecForProvider{
+		keyUXPRelease: release(in, nil, &helmv1beta1.ReleaseSpecForProvider{
 			Chart:               chart("crossplane", "oci://xpkg.upbound.io/upbound", in.uxpVersion),
 			Namespace:           ptr.To(uxpNamespace),
 			SkipCreateNamespace: ptr.To(false),

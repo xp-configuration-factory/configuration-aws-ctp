@@ -136,11 +136,6 @@ func whole(key string, opts ...option) obj {
 	}
 }
 
-// markedReady is what the function adds to a release that is deployed.
-func markedReady(r *composed) {
-	r.annotations = merge(r.annotations, obj{"crossplane.io/ready": "True"})
-}
-
 // onceSettled is what differs from fullresources.go once everything is there.
 var onceSettled = map[string][]option{
 	"uxp-release": {withSpec(uxpManager+".args", list{"--enable-provider-vpa", "--enable-knative-runtime"})},
@@ -151,21 +146,11 @@ var onceSettled = map[string][]option{
 	"backup-restore":        {withPolicies("Observe")}, // done: never again
 }
 
-// markedOnceDeployed are the releases that the function marks ready.
-var markedOnceDeployed = []string{
-	"uxp-release", "certmanager-release", "envoy-gateway-release", "argocd-release", "knative-operator-release",
-	"lb-controller-release", "k8gb-release",
-}
-
-// wholeOnceSettled expects the whole resource as it is once everything is there. The release failed, if there is one,
-// isn't marked ready.
-func wholeOnceSettled(key, failed string) obj {
+// wholeOnceSettled expects the whole resource as it is once everything is there.
+func wholeOnceSettled(key string) obj {
 	opts := slices.Clone(onceSettled[key])
 	if name, ok := keptExternalNames[key]; ok {
 		opts = append(opts, withExternalName(name))
-	}
-	if key != failed && slices.Contains(markedOnceDeployed, key) {
-		opts = append(opts, markedReady)
 	}
 	return whole(key, opts...)
 }
@@ -314,7 +299,7 @@ func gateClosed(name, key string, closedStatus obj) testCase {
 		}},
 	})}
 	for _, k := range fullResources.keys {
-		expected = append(expected, wholeOnceSettled(k, key))
+		expected = append(expected, wholeOnceSettled(k))
 	}
 	return fullCase(name, nil, settledExcept(key, closedStatus), expected)
 }
@@ -327,7 +312,7 @@ func releaseFailed(name, key string) testCase {
 func fullCases() []testCase {
 	settledExpected := list{composesExactly(fullResources.keys, "True", exact(settledStatus))}
 	for _, key := range fullResources.keys {
-		settledExpected = append(settledExpected, wholeOnceSettled(key, ""))
+		settledExpected = append(settledExpected, wholeOnceSettled(key))
 	}
 	return []testCase{
 		firstRender(),
@@ -340,6 +325,8 @@ func fullCases() []testCase {
 		releaseFailed("full-argocd-failed", "argocd-release"),
 		releaseFailed("full-autoscaler-failed", "vpa-release"),
 		releaseFailed("full-knative-operator-failed", "knative-operator-release"),
+		// Deployed isn't ready: the chart's last upgrade can have failed.
+		gateClosed("full-release-not-ready", "certmanager-release", deployed),
 		gateClosed("full-knative-not-serving", "knative-serving-cr", nil),
 		gateClosed("full-license-not-ready", "uxp-license", nil),
 		// What the resources need from these is in their own specs.
@@ -361,7 +348,7 @@ func switchedOff() testCase {
 		composesExactly([]string{
 			"network", "eks-cluster", "uxp-release", "certmanager-release", "usage-eks-network", "usage-release-eks",
 		}, "True", obj{}),
-		whole("uxp-release", markedReady, withSpec(uxpManager, obj{"metering": uxpMetering})),
+		whole("uxp-release", withSpec(uxpManager, obj{"metering": uxpMetering})),
 	})
 	delete(c.xr["spec"].(obj)["parameters"].(obj), "license")
 	return c
@@ -385,17 +372,10 @@ func gatesOpen() testCase {
 	}
 	observed = append(observed, fullObserved("uxp-license", obj{"status": obj{"conditions": list{isReady()}}}, nil))
 
-	marked := []string{
-		"uxp-release", "certmanager-release", "envoy-gateway-release", "argocd-release", "knative-operator-release",
-	}
 	composed := allWithout(restore...)
 	expected := list{composesExactly(composed, "False", obj{})}
 	for _, key := range composed {
-		if slices.Contains(marked, key) {
-			expected = append(expected, whole(key, markedReady))
-		} else {
-			expected = append(expected, whole(key))
-		}
+		expected = append(expected, whole(key))
 	}
 	return fullCase("full-gates-open", nil, observed, expected)
 }

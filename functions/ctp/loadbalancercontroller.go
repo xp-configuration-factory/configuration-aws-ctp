@@ -102,7 +102,7 @@ func lbControllerRelease(in *input) *helmv1beta1.Release {
 	// under the hop limit of the instance metadata service, and it would crash in
 	// a loop.
 	setKnown(chartValues, "vpcId", cmp.Or(in.vpcID, in.observedString(keyLBControllerRelease, values+"vpcId")))
-	return release(in, readyOnceDeployed(in, keyLBControllerRelease), &helmv1beta1.ReleaseSpecForProvider{
+	return release(in, nil, &helmv1beta1.ReleaseSpecForProvider{
 		Chart:               chart("aws-load-balancer-controller", "https://aws.github.io/eks-charts", lbControllerVersion),
 		Namespace:           ptr.To(lbControllerNamespace),
 		SkipCreateNamespace: ptr.To(true),

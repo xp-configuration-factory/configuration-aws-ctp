@@ -215,8 +215,7 @@ func k8gbRelease(in *input) *helmv1beta1.Release {
 	// number does: it has to be that of the public subnets.
 	setKnown(service, allocationsAnnotation, allocations)
 
-	annotations := readyOnceDeployed(in, keyK8gbRelease)
-	annotations[externalNameAnnotation] = k8gbHelmRelease
+	annotations := map[string]string{externalNameAnnotation: k8gbHelmRelease}
 	r := release(in, annotations, &helmv1beta1.ReleaseSpecForProvider{
 		Chart:               chart("k8gb", "https://www.k8gb.io", k8gbVersion),
 		Namespace:           ptr.To(k8gbNamespace),
