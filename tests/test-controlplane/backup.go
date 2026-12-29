@@ -46,7 +46,8 @@ func backupCases() []testCase {
 			},
 		},
 
-		// A Restore in a backup can run again in the control plane that is restored from it.
+		// UXP's own Backup, BackupSchedule and Restore objects can run again in the control plane that is restored
+		// from a backup that has them.
 		{
 			name: "with-schedule",
 			xr:   xr(obj{"backup": merge(backupOn, obj{"schedule": "@daily"})}),
@@ -55,9 +56,13 @@ func backupCases() []testCase {
 				expect(objectType, "test-cp-backup-schedule", manifest(obj{
 					"kind": "BackupSchedule",
 					"spec": obj{
-						"schedule":          "@daily",
-						"configRef":         obj{"name": "test-cp-backup"},
-						"excludedResources": list{"restores.admin.uxp.upbound.io"},
+						"schedule":  "@daily",
+						"configRef": obj{"name": "test-cp-backup"},
+						"excludedResources": list{
+							"backups.admin.uxp.upbound.io",
+							"backupschedules.admin.uxp.upbound.io",
+							"restores.admin.uxp.upbound.io",
+						},
 					},
 				})),
 			},

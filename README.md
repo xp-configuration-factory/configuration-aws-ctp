@@ -225,10 +225,21 @@ backup:
 - **The result** is in the new cluster: `kubectl get restores.admin.uxp.upbound.io`. The
   `ControlPlane` becomes Ready when the `Restore` exists, not when it has completed. Then remove
   `installFrom`: that takes the access to the old bucket away and leaves the `Restore` as it is.
-- **It isn't passed on.** The `BackupSchedule` excludes UXP's `Restore` objects, because a restore
-  from a backup that has one can run it again. A backup from before this exclusion can still have
-  one, and so can a `Backup` that you create yourself without
-  `excludedResources: ["restores.admin.uxp.upbound.io"]`.
+- **What it doesn't bring back.** The `BackupSchedule` excludes UXP's `Backup`, `BackupSchedule` and
+  `Restore` objects, because they can run again in the middle of a later restore. The new control
+  plane gets its own schedule from `backup.schedule`. A `BackupSchedule` that you made yourself is
+  missing after the restore: apply it again. A `Backup` that you made yourself is missing too, but its
+  snapshot stays in the bucket.
+- **Other backups can still have these objects**: one from before this exclusion, and one from a
+  `Backup` or `BackupSchedule` of your own, unless that has the same `excludedResources`:
+
+  ```yaml
+  excludedResources:
+    - backups.admin.uxp.upbound.io
+    - backupschedules.admin.uxp.upbound.io
+    - restores.admin.uxp.upbound.io
+  ```
+
   [UXP 2.2.7-up.2, 2.3.7-up.2 and 2.4.3-up.2](https://docs.upbound.io/reference/release-notes/uxp/)
   and later leave them out of every backup, and skip them when restoring an older one.
 

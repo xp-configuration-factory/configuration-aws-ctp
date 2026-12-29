@@ -274,9 +274,13 @@ func addBackup(c *catalog) {
 		"kind":       "BackupSchedule",
 		"metadata":   obj{"name": "my-ctp-schedule"},
 		"spec": obj{
-			"schedule":          "0 4 * * *",
-			"configRef":         obj{"name": "my-ctp-backup"},
-			"excludedResources": list{"restores.admin.uxp.upbound.io"},
+			"schedule":  "0 4 * * *",
+			"configRef": obj{"name": "my-ctp-backup"},
+			"excludedResources": list{
+				"backups.admin.uxp.upbound.io",
+				"backupschedules.admin.uxp.upbound.io",
+				"restores.admin.uxp.upbound.io",
+			},
 		},
 	})
 	c.inCluster("backup-restore", "my-ctp-backup-restore", obj{
