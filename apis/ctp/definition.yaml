@@ -265,8 +265,9 @@ spec:
                   providerVerticalPodAutoscaling:
                     type: object
                     description: >-
-                      Enable Vertical Pod Autoscaling for UXP providers. Requires Metrics Server
-                      and VPA v1.4+ pre-installed on the EKS cluster. Needs a Standard or higher license.
+                      Enable Vertical Pod Autoscaling for UXP providers. When enabled, the Vertical Pod
+                      Autoscaler and Metrics Server are installed automatically on the EKS cluster, once
+                      the license is ready if one is set. Needs a Standard or higher license.
                     properties:
                       enabled:
                         type: string
@@ -325,7 +326,9 @@ spec:
                           plane. Defaults to aws-<region>-<id> when omitted.
                       strategy:
                         type: string
-                        description: k8gb failover strategy for Gslb resources on this cluster.
+                        description: >-
+                          Has no effect: meant as the k8gb strategy of the Gslb resources on this
+                          cluster, but this configuration creates none.
                         enum:
                         - failover
                         - roundRobin

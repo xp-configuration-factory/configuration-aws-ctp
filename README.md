@@ -141,7 +141,8 @@ operator, and CoreDNS exposed through an NLB serving UDP+TCP:53, and surfaces
 `delegationRecord` for the parent-side FleetGslb aggregator. Parameters:
 `dnsZone` (load-balanced zone), `parentZone`,
 `clusterGeoTag` (defaults to `aws-<region>-<id>`), and `strategy`
-(`failover`/`roundRobin`/`geoip`). See
+(`failover`/`roundRobin`/`geoip`), which has no effect: this configuration
+creates no `Gslb` resources. See
 [`examples/controlplane/with-k8gb.yaml`](examples/controlplane/with-k8gb.yaml).
 GSLB is not yet functional end-to-end — nothing writes the NS delegation until
 FleetGslb exists.
