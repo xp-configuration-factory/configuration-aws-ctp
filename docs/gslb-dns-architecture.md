@@ -328,16 +328,19 @@ is no licensing consideration.
   nudge `Object`, LB controller, Envoy Gateway, ArgoCD) carries an
   `of: EKS, by: <resource>` `Usage` guard so it
   finishes uninstalling before the cluster/kubeconfig is torn out from under it,
-  otherwise the child Objects orphan-finalize. **Implemented** (`usages.py`),
-  alongside the base `Release`→cluster and cluster→`Network` guards.
+  otherwise the child Objects orphan-finalize. **Implemented**
+  (`functions/ctp/usages.go`; the file of each add-on lists its guards),
+  alongside the base `Release`→cluster and cluster→`Network` guards. Only the
+  `Object` on the ArgoCD proxy `Service` has none: the LB controller waits for it.
   LoadBalancer Services additionally need their controllers alive while they
   are deleted, or the NLBs/security groups stay in the VPC and block its
   delete: the ArgoCD `Gateway` goes before the `GatewayClass`/`EnvoyProxy` and
-  an observe+delete `Object` on its Envoy proxy `Service`; those go before the
-  Envoy Gateway `Release`, which goes before the LB controller `Release`, which
-  goes before the controller's IAM role, policy attachment and Pod Identity
-  association. k8gb's CoreDNS `Service` has the same kind of observe+delete
-  `Object`, which goes before the LB controller `Release` and the CoreDNS EIPs
+  an observe+delete `Object` on its Envoy proxy `Service`; the first two go
+  before the Envoy Gateway `Release`. That and the `Service` go before the LB
+  controller `Release`, which goes before the controller's IAM role, policy,
+  policy attachment and Pod Identity association. k8gb's CoreDNS `Service` has
+  the same kind of observe+delete `Object`, which goes before the LB controller
+  `Release` and the CoreDNS EIPs
   (the k8gb `Release` itself installs and uninstalls without Helm's wait).
 
 > **ctp add-on install model (done).** cert-manager was previously installed
@@ -481,7 +484,7 @@ is no licensing consideration.
 - k8gb CRD group: migrate producer/consumer from the deprecated
   `k8gb.absa.oss/v1beta1` to the current `k8gb.io/v1beta1` (v0.20.0 still ships
   both; the legacy group is auto-migrated with a warning).
-- Child-cluster deletion-guards (`Usage`) - **done** (`usages.py`): base guards
+- Child-cluster deletion-guards (`Usage`) - **done** (`functions/ctp/usages.go`): base guards
   plus per-add-on `of: EKS` guards for k8gb/CoreDNS/LB-controller/Gateway/ArgoCD.
 - Implement the Azure RG and GCP label heartbeat backends (only AWS SSM exists).
 - Implement the SPEC §6 "unreadable ≠ down" election guard before any

@@ -5,11 +5,12 @@ that provisions **AWS EKS clusters configured as Upbound control planes**, with 
 backup using `InjectedIdentity` (IRSA).
 
 It exposes a single composite resource, `ControlPlane`
-(`aws.platform.upbound.io/v1alpha1`), implemented with a Python composition function
-(`functions/ctp`). One `ControlPlane` composes the full stack: VPC/networking, an EKS cluster
-and managed node group, IRSA roles, a UXP (Universal Crossplane) installation, and — when
-requested — UXP backup/restore, an enterprise license, Knative scale-to-zero, provider
-Vertical Pod Autoscaling, k8gb global failover, and ArgoCD. cert-manager is always installed.
+(`aws.platform.upbound.io/v1alpha1`), implemented with a Go composition function
+([`functions/ctp`](functions/ctp)). One `ControlPlane` composes the full stack: VPC/networking,
+an EKS cluster and managed node group with their IAM roles, a UXP (Universal Crossplane)
+installation, and — when requested — UXP backup/restore, an enterprise license, Knative
+scale-to-zero, provider Vertical Pod Autoscaling, k8gb global failover, and ArgoCD.
+cert-manager is always installed.
 
 ## Installation
 
@@ -19,7 +20,8 @@ Add it as a dependency of an existing project:
 up dependency add xpkg.upbound.io/upbound/configuration-aws-ctp
 ```
 
-Or install it onto a control plane directly:
+Or install it onto a control plane directly, with a version from the
+[releases](https://github.com/upbound/configuration-aws-ctp/releases):
 
 ```yaml
 apiVersion: pkg.crossplane.io/v1
@@ -27,11 +29,15 @@ kind: Configuration
 metadata:
   name: configuration-aws-ctp
 spec:
-  package: xpkg.upbound.io/upbound/configuration-aws-ctp:v0.1.0
+  package: xpkg.upbound.io/upbound/configuration-aws-ctp:<version>
 ```
 
-This configuration depends on `configuration-aws-eks`, `function-auto-ready`, and
-`provider-aws-s3` (see [`upbound.yaml`](upbound.yaml)).
+Its dependencies are installed with it ([`upbound.yaml`](upbound.yaml) has their versions):
+
+- `configuration-aws-eks`, which brings `configuration-aws-network`
+- `provider-family-aws` and the AWS providers for EC2, EKS, IAM and S3
+- `provider-helm` and `provider-kubernetes`
+- `function-auto-ready` and `function-aws-query`
 
 ### The ControlPlane is namespaced
 
@@ -184,7 +190,7 @@ shortcuts like `@daily`, 5-field cron, or `@every` durations) to create a `Backu
 By default the backup bucket is created in the control plane's `region`. Set
 `backup.bucketRegion` to a **different** region to keep backups off the cluster's region, so a
 full regional outage does not take out both the control plane and its backups — the basis for
-cross-region disaster recovery. The observe-only EKS cluster and all other resources stay in the
+cross-region disaster recovery. The EKS cluster and all other resources stay in the
 control plane `region`; only the S3 bucket and its UXP `BackupConfig` use `bucketRegion`.
 
 #### Restoring a backup
@@ -262,23 +268,26 @@ there as a `License` CR, re-using it across two UXP clusters.
 
 ## Testing
 
-Composition (rendering) tests run offline:
+The tests are Go programs that `up` runs on your machine, so they need Go, besides Docker.
+Composition (rendering) tests need no cloud and no control plane:
 
 ```bash
 up project build
 up test run tests/*
 ```
 
-End-to-end tests provision real AWS resources and require Upbound credentials.
-They also require a working AWS `ProviderConfig` named `default`, namespaced in
-the same namespace as the `ControlPlane` under test (the e2e uses `platform`),
-with permissions to create VPCs, EKS clusters, IAM roles, and S3 buckets:
+The end-to-end test provisions real AWS resources and requires Upbound credentials. It
+creates its own namespace (`platform`) and AWS `ProviderConfig`, which assumes the role in
+`tests/e2etest-controlplane/main.go` through Upbound's web identity. To run it in your own
+organization, put in a role that trusts it and may create VPCs, EKS clusters, IAM roles, and
+S3 buckets:
 
 ```bash
 up test run tests/* --e2e
 ```
 
-In CI, e2e runs only on pull requests labeled `run-e2e-tests` (see `.github/workflows/e2e.yaml`).
+In CI, e2e runs in the merge queue, and before that on a pull request labeled `run-e2e-tests`
+once a reviewer approves the run (see `.github/workflows/e2e.yaml`).
 
 ## Managed Resource Activation Policy
 

@@ -27,7 +27,7 @@ spec:
   # Derives the queries' filters from spec.parameters.id, so no filter is
   # operator-supplied: a filter that does not scope to this control plane is the
   # one input that could make discovery return another one's resources. The two
-  # APIs need different shapes for it - see build_import_filters in imports.py.
+  # APIs need different shapes for it - see functions/ctp/importfilters.go.
   #
   # The ctp function in a mode its `input` selects; emits no resources. Separate
   # step because filtersRef is resolved when the query step runs.
@@ -67,7 +67,7 @@ spec:
   #
   # Both scoped by context.import.filters.ec2. These two refuse an empty filter
   # set rather than reading the region; GetResources above does not, which is why
-  # build_external_names re-checks the identity tag on every entry regardless.
+  # the ctp function re-checks the identity tag on every entry regardless.
   - functionRef:
       name: upbound-function-aws-query
     step: discover-subnets
@@ -85,7 +85,7 @@ spec:
         namespace: default
         name: aws-creds
 
-  # The target here is really the associations, which build_external_names
+  # For the route table's own id and for its associations, which the ctp function
   # matches to their subnets. No data dependency on discover-subnets.
   - functionRef:
       name: upbound-function-aws-query
@@ -105,7 +105,8 @@ spec:
         name: aws-creds
 
   # The two database SecurityGroupRules are NOT discovered: their external-name
-  # is Terraform's sgrule-<crc32>, which no API returns, so imports.py derives it.
+  # is Terraform's sgrule-<crc32>, which no API returns, so the ctp function
+  # derives it (functions/ctp/imports.go).
   # DescribeSecurityGroupRules could supply the signature the hash is built from
   # (replacing the mirrored constants) but scopes only by group-id, which is
   # itself discovered above - so it cannot be a static filter here.

@@ -13,9 +13,10 @@ mode (a file without a `managementMode` is ignored by both):
 - **decommission** - control planes set to `Deprovision`: imported, then deleted
   (AWS torn down).
 
-`tests/provision/reconcile` and `tests/provision/decommission` (Python E2E tests)
-each load this folder and keep only their subset. The credential comes from
-`UP_CLOUD_CREDENTIALS`, which `up test` injects into the test container.
+`tests/provision/reconcile` and `tests/provision/decommission` (E2E tests in Go)
+each load this folder and keep only their subset. They run on the machine that
+runs `up test`, and read the credential from `UP_CLOUD_CREDENTIALS` in its
+environment, or from `AWS_CREDS` if that is empty.
 
 ## Rules
 
@@ -131,9 +132,9 @@ If the runner is already gone, delete `rt` and the VPC by hand.
 
 ## Run locally
 
-Running e2e is a manual, owner-driven step (real AWS). Export the base64
-shared-credentials INI as `UP_CLOUD_CREDENTIALS` (what `up test` forwards into the
-container), then run the pass you want:
+Running e2e is a manual, owner-driven step (real AWS). It needs Go and Docker.
+Export the base64 shared-credentials INI as `UP_CLOUD_CREDENTIALS`, then run the
+pass you want:
 
     export UP_CLOUD_CREDENTIALS="$(base64 < ~/.aws/credentials)"
     up test run tests/provision/reconcile    --e2e --local   # Provision/ObserveOnly

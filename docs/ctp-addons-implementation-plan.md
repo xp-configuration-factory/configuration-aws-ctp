@@ -1,7 +1,11 @@
 # ctp add-ons implementation plan (aws-ctp)
 
+> This plan is carried out and kept as a record: it describes a function in
+> Python, and ingress-nginx, which Envoy Gateway replaced. What holds today is in
+> the [README](../README.md) and in the function, [`functions/ctp`](../functions/ctp).
+
 - **Date:** 2026-07-16
-- **Status:** Ready for implementation. **Step 2 (nginx-ingress) is superseded**
+- **Status:** Carried out. **Step 2 (nginx-ingress) is superseded**
   by [`docs/superpowers/specs/2026-07-21-gateway-api-migration-design.md`](superpowers/specs/2026-07-21-gateway-api-migration-design.md) -
   the community `ingress-nginx` was retired 2026-03-24 and replaced with Envoy
   Gateway (Kubernetes Gateway API), gated `k8gb OR argocd` instead of always-on.
