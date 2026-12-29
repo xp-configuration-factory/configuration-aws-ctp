@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"slices"
 
 	"k8s.io/utils/ptr"
 
@@ -31,33 +32,29 @@ func (argoCD) Build(in *input) (built, error) {
 	if !in.argoCD.enabled {
 		return built{}, nil
 	}
-	models := map[resource.Name]any{keyArgoCDRelease: argoCDRelease(in)}
-	var messages []string
-	if in.deployed[keyEnvoyGatewayRelease] {
-		models[keyArgoCDGateway] = object(in, argoCDGateway(in))
-		models[keyArgoCDRoute] = object(in, argoCDRoute(in))
-		models[keyArgoCDGatewayService] = watched(in, loadBalancerGate(in.parameters), map[string]any{
+	models := map[resource.Name]any{
+		keyArgoCDRelease: argoCDRelease(in),
+		keyArgoCDGateway: object(in, argoCDGateway(in)),
+		keyArgoCDRoute:   object(in, argoCDRoute(in)),
+		keyArgoCDGatewayService: watched(in, loadBalancerGate(in.parameters), map[string]any{
 			"apiVersion": "v1",
 			"kind":       "Service",
 			"metadata": map[string]any{
 				"name":      envoyProxyServiceName(argoCDNamespace, argoCDGatewayName),
 				"namespace": envoyGatewayNamespace,
 			},
-		})
-	} else {
-		messages = append(messages, waitsForDeployment("argocd-gateway, argocd-httproute and argocd-gateway-service", keyEnvoyGatewayRelease))
+		}),
+		keyArgoCDIssuer:      object(in, argoCDIssuer()),
+		keyArgoCDCertificate: object(in, argoCDCertificate(in)),
+		keyArgoCDApplication: object(in, argoCDApplication(in)),
 	}
-	if in.deployed[keyCertManagerRelease] {
-		models[keyArgoCDIssuer] = object(in, argoCDIssuer())
-		models[keyArgoCDCertificate] = object(in, argoCDCertificate(in))
-	} else {
-		messages = append(messages, waitsForDeployment("argocd-issuer and argocd-cert", keyCertManagerRelease))
-	}
-	if in.deployed[keyArgoCDRelease] {
-		models[keyArgoCDApplication] = object(in, argoCDApplication(in))
-	} else {
-		messages = append(messages, waitsForDeployment(string(keyArgoCDApplication), keyArgoCDRelease))
-	}
+	messages := slices.Concat(
+		gate(in, models, in.deployed[keyEnvoyGatewayRelease], deployment(keyEnvoyGatewayRelease),
+			keyArgoCDGateway, keyArgoCDRoute, keyArgoCDGatewayService),
+		gate(in, models, in.deployed[keyCertManagerRelease], deployment(keyCertManagerRelease),
+			keyArgoCDIssuer, keyArgoCDCertificate),
+		gate(in, models, in.deployed[keyArgoCDRelease], deployment(keyArgoCDRelease), keyArgoCDApplication),
+	)
 	resources, err := toComposedResources(in, models)
 
 	edges := []usageEdge{clusterOutlives("usage-argocd-eks", keyArgoCDRelease,

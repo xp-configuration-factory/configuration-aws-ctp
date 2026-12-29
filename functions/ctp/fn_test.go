@@ -198,6 +198,10 @@ func composedNames(rsp *fnv1.RunFunctionResponse) []string {
 	return slices.Sorted(maps.Keys(rsp.GetDesired().GetResources()))
 }
 
+func isComposed(rsp *fnv1.RunFunctionResponse, key resource.Name) bool {
+	return rsp.GetDesired().GetResources()[string(key)] != nil
+}
+
 // at reads a value of a composed resource, or nil.
 func at(rsp *fnv1.RunFunctionResponse, key resource.Name, path ...string) any {
 	return dig(rsp.GetDesired().GetResources()[string(key)].GetResource().AsMap(), path...)
@@ -275,6 +279,7 @@ func TestNamespaceDefaults(t *testing.T) {
 // A closed gate says what it waits for.
 func TestGateMessages(t *testing.T) {
 	license := "vpa-release and metrics-server-release: composed once uxp-license is ready"
+	backupAccess := "oidc-provider, backup-irsa-role, backup-s3-policy, backup-policy-attachment, backup-sa and controller-restart: "
 	cases := map[string]struct {
 		parameters obj
 		o          options
@@ -289,18 +294,19 @@ func TestGateMessages(t *testing.T) {
 				"argocd-gateway, argocd-httproute and argocd-gateway-service: composed once envoy-gateway-release is deployed",
 				"argocd-issuer and argocd-cert: composed once certmanager-release is deployed",
 				"argocd-app: composed once argocd-release is deployed",
-				"access to the backup bucket: composed once eks-cluster reports its OIDC issuer and uxp-release is deployed",
+				backupAccess + "composed once eks-cluster reports its ARN and its OIDC issuer and uxp-release is deployed",
 				"backup-restore: composed once uxp-release is deployed with the backup role, backup-policy-attachment and " +
 					"backup-source-config are ready, and a requested license is installed",
 				license,
-				"knative-operator-release: composed once uxp-license is ready",
+				"knative-operator-release, knative-serving-ns and knative-serving-cr: composed once uxp-license is ready",
 				"upbound-runtime-config: composed once vpa-release is deployed or knative-serving-cr serves",
 			},
 		},
 		"KnativeWaitsForItsOperator": {
 			parameters: everything(),
-			o:          options{observed: settled().but(keyKnativeOperatorRelease, obj{})},
-			want:       []string{"knative-serving-ns and knative-serving-cr: composed once certmanager-release and knative-operator-release are deployed"},
+			o: options{observed: settled().but(keyKnativeOperatorRelease, obj{}).
+				but(keyKnativeServingNamespace, nil).but(keyKnativeServing, nil)},
+			want: []string{"knative-serving-ns and knative-serving-cr: composed once certmanager-release and knative-operator-release are deployed"},
 		},
 		"NoPublicSubnet": {
 			parameters: with(everything(), obj{"network": obj{"subnets": []any{
@@ -312,8 +318,9 @@ func TestGateMessages(t *testing.T) {
 		"LicenseWithheld": {
 			parameters: with(everything(), obj{"knative": nil}),
 			o: options{
-				observed: settled().but(keyLicenseSecret, nil).but(keyLicense, nil),
-				peers:    []obj{claimant("a", "other", "2026-01-01T00:00:00Z", "licenses")},
+				observed: settled().but(keyLicenseSecret, nil).but(keyLicense, nil).
+					but(keyVPARelease, nil).but(keyMetricsServerRelease, nil),
+				peers: []obj{claimant("a", "other", "2026-01-01T00:00:00Z", "licenses")},
 			},
 			want: []string{"uxp-license-secret and uxp-license: composed once ControlPlane a/other no longer claims the license Secret", license},
 		},
@@ -337,12 +344,12 @@ func TestManagementPolicies(t *testing.T) {
 	policies := func(p ...any) []any { return p }
 	observe := policies("Observe")
 	cases := map[string]struct {
-		all, bucket, gate, knativeOperator []any
+		all, bucket, gate, knativeOperator, patch []any
 	}{
-		"Full":        {policies("*"), policies("Observe", "Create", "Update", "LateInitialize"), policies("Observe", "Delete"), policies("Create", "Observe")},
-		"Provision":   {policies("Observe", "Create", "Update", "LateInitialize"), policies("Observe", "Create", "Update", "LateInitialize"), observe, policies("Create", "Observe")},
-		"ObserveOnly": {observe, observe, observe, observe},
-		"Deprovision": {policies("Create", "Delete", "Observe"), policies("Observe", "Create"), policies("Observe", "Delete"), policies("Create", "Observe")},
+		"Full":        {policies("*"), policies("Observe", "Create", "Update", "LateInitialize"), policies("Observe", "Delete"), policies("Create", "Observe"), policies("Observe", "Create", "Update", "LateInitialize")},
+		"Provision":   {policies("Observe", "Create", "Update", "LateInitialize"), policies("Observe", "Create", "Update", "LateInitialize"), observe, policies("Create", "Observe"), policies("Observe", "Create", "Update", "LateInitialize")},
+		"ObserveOnly": {observe, observe, observe, observe, observe},
+		"Deprovision": {policies("Create", "Delete", "Observe"), policies("Observe", "Create"), policies("Observe", "Delete"), policies("Create", "Observe"), policies("Create", "Observe")},
 	}
 	for mode, tc := range cases {
 		t.Run(mode, func(t *testing.T) {
@@ -361,6 +368,8 @@ func TestManagementPolicies(t *testing.T) {
 					want = observe
 				case keyKnativeOperatorRelease:
 					want = tc.knativeOperator
+				case keyBackupServiceAccount, keyControllerRestart:
+					want = tc.patch
 				}
 				if r.GetResource().AsMap()["kind"] == "Usage" {
 					want = nil

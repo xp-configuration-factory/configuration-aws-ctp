@@ -146,7 +146,7 @@ func conditions(in *input) *[]awsv1alpha1.ControlPlaneStatusControlplaneConditio
 	if in.k8gb.enabled && in.publicSubnets() == 0 {
 		add("K8gbInstall", "False", "NoPublicSubnet", "k8gb is enabled but the network has no public subnet, so the "+
 			"CoreDNS NLB and k8gb cannot be provisioned. Provide at least one public subnet.")
-	} else if in.k8gb.enabled && !in.hasK8gbEIPs() {
+	} else if in.k8gb.enabled && !in.hasK8gbEIPs() && !in.exists(keyK8gbRelease) {
 		add("K8gbInstall", "False", "WaitingForEIPs", fmt.Sprintf(
 			"Waiting for CoreDNS Elastic IPs: %d/%d allocated. k8gb install is held until all are ready.", len(in.k8gbEIPs), in.publicSubnets()))
 	}

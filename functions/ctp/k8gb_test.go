@@ -50,23 +50,34 @@ func TestK8gbNudge(t *testing.T) {
 	}
 }
 
-// The release waits for all addresses, since the load balancer can't get them
-// later.
+// The first installation waits for all addresses, since the load balancer can't
+// get them later. One that is there keeps its own while one doesn't report.
 func TestK8gbWaitsForItsAddresses(t *testing.T) {
+	const all = "eipalloc-0,eipalloc-1,eipalloc-2"
+	first := settled().but(keyK8gbRelease, nil)
+	noIP := obj{"atProvider": obj{"allocationId": "eipalloc-1"}}
+	replaced := obj{"atProvider": obj{"allocationId": "eipalloc-9", "publicIp": "52.0.0.9"}}
 	cases := map[string]struct {
 		observed    observations
 		allocations any
 	}{
-		"All":         {settled(), "eipalloc-0,eipalloc-1,eipalloc-2"},
-		"OneMissing":  {settled().but(keyK8gbEIP(1), nil), nil},
-		"OneWithNoIP": {settled().but(keyK8gbEIP(1), obj{"atProvider": obj{"allocationId": "eipalloc-1"}}), nil},
+		"All":                  {first, all},
+		"OneMissing":           {first.but(keyK8gbEIP(1), nil), nil},
+		"OneWithNoIP":          {first.but(keyK8gbEIP(1), noIP), nil},
+		"InstalledOneMissing":  {installed(t).but(keyK8gbEIP(1), nil), all},
+		"InstalledOneWithNoIP": {installed(t).but(keyK8gbEIP(1), noIP), all},
+		"InstalledOneReplaced": {installed(t).but(keyK8gbEIP(1), replaced), "eipalloc-0,eipalloc-9,eipalloc-2"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			got := at(run(t, everything(), options{observed: tc.observed}), keyK8gbRelease, "spec", "forProvider", "values",
+			rsp := run(t, everything(), options{observed: tc.observed})
+			got := at(rsp, keyK8gbRelease, "spec", "forProvider", "values",
 				"coredns", "service", "annotations", "service.beta.kubernetes.io/aws-load-balancer-eip-allocations")
 			if got != tc.allocations {
 				t.Errorf("allocations: want %v, got %v", tc.allocations, got)
+			}
+			if composed := isComposed(rsp, keyK8gbRelease); composed != (tc.allocations != nil) {
+				t.Errorf("release composed: %v", composed)
 			}
 		})
 	}

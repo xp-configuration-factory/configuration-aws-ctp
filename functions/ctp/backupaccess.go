@@ -16,23 +16,33 @@ func (backupAccess) Build(in *input) (built, error) {
 	if !in.backup.enabled {
 		return built{}, nil
 	}
-	if in.oidcHost == "" || !in.deployed[keyUXPRelease] {
-		return built{messages: []string{"access to the backup bucket: composed once eks-cluster reports its OIDC issuer and uxp-release is deployed"}}, nil
+	issuerURL := in.observedString(keyOIDCProvider, "spec.forProvider.url")
+	if in.oidcHost != "" {
+		issuerURL = "https://" + in.oidcHost
 	}
+	// The policy names the cluster's account, so it takes the ARN and the issuer.
+	trustPolicy := in.observedString(keyBackupRole, "spec.forProvider.assumeRolePolicy")
+	if in.oidcProviderARN != "" {
+		trustPolicy = serviceAccountTrustPolicy(in.oidcProviderARN, in.oidcHost, uxpNamespace, uxpController)
+	}
+	serviceAccount := map[string]any{"name": uxpController, "namespace": uxpNamespace}
+	if in.backupRoleARN != "" {
+		serviceAccount["annotations"] = map[string]any{roleARNAnnotation: in.backupRoleARN}
+	}
+
 	models := map[resource.Name]any{
 		keyOIDCProvider: &iamv1beta1.OpenIDConnectProvider{
 			Spec: &iamv1beta1.OpenIDConnectProviderSpec{
 				ProviderConfigRef: awsProviderConfig[iamv1beta1.OpenIDConnectProviderSpecProviderConfigRef](in),
 				ForProvider: &iamv1beta1.OpenIDConnectProviderSpecForProvider{
-					URL:            ptr.To("https://" + in.oidcHost),
+					URL:            known(issuerURL),
 					ClientIDList:   &[]string{"sts.amazonaws.com"},
 					ThumbprintList: &[]string{"9e99a48a9960b14926bb7f3b02e22da2b0ab7280"},
 					Tags:           identityTags(in, keyOIDCProvider),
 				},
 			},
 		},
-		keyBackupRole: iamRole(in, keyBackupRole,
-			serviceAccountTrustPolicy(in.oidcProviderARN, in.oidcHost, uxpNamespace, uxpController)),
+		keyBackupRole:   iamRole(in, keyBackupRole, trustPolicy),
 		keyBackupPolicy: iamPolicy(in, keyBackupPolicy, bucketPolicy(in.backup.bucket, in.backup.foreignSource())),
 		keyBackupPolicyAttachment: rolePolicyAttachment(in, &iamv1beta1.RolePolicyAttachmentSpecForProvider{
 			RoleRef: &iamv1beta1.RolePolicyAttachmentSpecForProviderRoleRef{Name: ptr.To(in.objectName(keyBackupRole))},
@@ -41,18 +51,15 @@ func (backupAccess) Build(in *input) (built, error) {
 		}),
 		// These two patch what the chart of UXP installed. Neither is needed for
 		// the role: the values of uxp-release set it and replace the pod, which the
-		// second never did. They stay because in mode Full an Object that is no
-		// longer composed deletes its target, here UXP's controller.
-		keyBackupServiceAccount: object(in, map[string]any{
+		// second never did. They stay because one that an earlier version composed
+		// can still have Delete in its policies, and would delete its target, UXP's
+		// controller, if it were no longer composed.
+		keyBackupServiceAccount: patched(in, map[string]any{
 			"apiVersion": "v1",
 			"kind":       "ServiceAccount",
-			"metadata": map[string]any{
-				"name":        uxpController,
-				"namespace":   uxpNamespace,
-				"annotations": map[string]any{roleARNAnnotation: in.backupRoleARN},
-			},
+			"metadata":   serviceAccount,
 		}),
-		keyControllerRestart: object(in, map[string]any{
+		keyControllerRestart: patched(in, map[string]any{
 			"apiVersion": "apps/v1",
 			"kind":       "Deployment",
 			"metadata": map[string]any{
@@ -63,6 +70,9 @@ func (backupAccess) Build(in *input) (built, error) {
 			},
 		}),
 	}
+	messages := gate(in, models, in.oidcProviderARN != "" && in.deployed[keyUXPRelease],
+		"eks-cluster reports its ARN and its OIDC issuer and uxp-release is deployed",
+		keyOIDCProvider, keyBackupRole, keyBackupPolicy, keyBackupPolicyAttachment, keyBackupServiceAccount, keyControllerRestart)
 	resources, err := toComposedResources(in, models)
-	return built{resources: resources}, err
+	return built{resources: resources, messages: messages}, err
 }

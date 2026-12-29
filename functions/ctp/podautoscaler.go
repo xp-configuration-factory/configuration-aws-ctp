@@ -16,9 +16,6 @@ func (podAutoscaler) Build(in *input) (built, error) {
 	if !in.vpa.enabled {
 		return built{}, nil
 	}
-	if !in.licensed {
-		return built{messages: []string{"vpa-release and metrics-server-release: " + waitsForLicense}}, nil
-	}
 	kubeSystem := func(c *helmv1beta1.ReleaseSpecForProviderChart) *helmv1beta1.Release {
 		return release(in, nil, &helmv1beta1.ReleaseSpecForProvider{
 			Chart:               c,
@@ -27,9 +24,11 @@ func (podAutoscaler) Build(in *input) (built, error) {
 			Wait:                ptr.To(true),
 		})
 	}
-	resources, err := toComposedResources(in, map[resource.Name]any{
+	models := map[resource.Name]any{
 		keyVPARelease:           kubeSystem(chart("vpa", "https://charts.fairwinds.com/stable", vpaVersion)),
 		keyMetricsServerRelease: kubeSystem(chart("metrics-server", "https://kubernetes-sigs.github.io/metrics-server/", metricsServerVersion)),
-	})
-	return built{resources: resources}, err
+	}
+	messages := gate(in, models, in.licensed, licenseReady, keyVPARelease, keyMetricsServerRelease)
+	resources, err := toComposedResources(in, models)
+	return built{resources: resources, messages: messages}, err
 }

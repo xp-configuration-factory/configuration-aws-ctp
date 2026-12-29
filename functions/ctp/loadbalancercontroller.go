@@ -1,6 +1,8 @@
 package main
 
 import (
+	"cmp"
+
 	"k8s.io/utils/ptr"
 
 	"github.com/crossplane/function-sdk-go/resource"
@@ -36,17 +38,11 @@ func (loadBalancerController) Build(in *input) (built, error) {
 			// By name: a selector could find the policy of the backups.
 			PolicyArnRef: &iamv1beta1.RolePolicyAttachmentSpecForProviderPolicyArnRef{Name: ptr.To(in.objectName(keyLBControllerPolicy))},
 		}),
+		keyLBControllerPodIdentity: lbControllerPodIdentity(in),
+		keyLBControllerRelease:     lbControllerRelease(in),
 	}
-	// The controller needs the VPC's id from us. Looking it up from a pod fails
-	// under the hop limit of the instance metadata service, and it would crash in
-	// a loop.
-	var messages []string
-	if in.clusterName != "" && in.accountID != "" && in.vpcID != "" {
-		models[keyLBControllerPodIdentity] = lbControllerPodIdentity(in)
-		models[keyLBControllerRelease] = lbControllerRelease(in)
-	} else {
-		messages = append(messages, "lb-controller-pia and lb-controller-release: composed once eks-cluster reports its ARN and network its VPC")
-	}
+	messages := gate(in, models, in.clusterName != "" && in.accountID != "" && in.vpcID != "",
+		"eks-cluster reports its ARN and network its VPC", keyLBControllerPodIdentity, keyLBControllerRelease)
 	resources, err := toComposedResources(in, models)
 
 	edges := []usageEdge{clusterOutlives("usage-lbcontroller-eks", keyLBControllerRelease,
@@ -65,15 +61,18 @@ func (loadBalancerController) Build(in *input) (built, error) {
 }
 
 func lbControllerPodIdentity(in *input) *eksv1beta1.PodIdentityAssociation {
+	observed := func(field string) string {
+		return in.observedString(keyLBControllerPodIdentity, "spec.forProvider."+field)
+	}
 	return &eksv1beta1.PodIdentityAssociation{
 		Spec: &eksv1beta1.PodIdentityAssociationSpec{
 			ProviderConfigRef: awsProviderConfig[eksv1beta1.PodIdentityAssociationSpecProviderConfigRef](in),
 			ForProvider: &eksv1beta1.PodIdentityAssociationSpecForProvider{
 				Region:         ptr.To(in.region),
-				ClusterName:    ptr.To(in.clusterName),
+				ClusterName:    known(cmp.Or(in.clusterName, observed("clusterName"))),
 				Namespace:      ptr.To(lbControllerNamespace),
 				ServiceAccount: ptr.To(lbControllerServiceAccount),
-				RoleArn:        ptr.To(in.roleARN(keyLBControllerRole)),
+				RoleArn:        known(cmp.Or(in.roleARN(keyLBControllerRole), observed("roleArn"))),
 				Tags:           identityTags(in, keyLBControllerPodIdentity),
 			},
 		},
@@ -81,28 +80,34 @@ func lbControllerPodIdentity(in *input) *eksv1beta1.PodIdentityAssociation {
 }
 
 func lbControllerRelease(in *input) *helmv1beta1.Release {
+	const values = "spec.forProvider.values."
 	// The chart is installed at once, but the controller runs only when it can
-	// assume its role: Helm would wait for pods that can't start.
+	// assume its role: Helm would wait for pods that can't start. Once it runs it
+	// isn't stopped: nothing else can delete the load balancers.
 	replicas := 0
-	if in.ready[keyLBControllerPodIdentity] {
+	if in.ready[keyLBControllerPodIdentity] || in.scaledUp(keyLBControllerRelease, values+"replicaCount") {
 		replicas = 2
 	}
+	chartValues := map[string]any{
+		"region": in.region,
+		// Our Services have the annotations that this webhook would set. It
+		// would block the creation of every Service in the cluster while the
+		// controller is down.
+		"enableServiceMutatorWebhook": false,
+		"serviceAccount":              map[string]any{"name": lbControllerServiceAccount},
+		"replicaCount":                replicas,
+	}
+	setKnown(chartValues, "clusterName", cmp.Or(in.clusterName, in.observedString(keyLBControllerRelease, values+"clusterName")))
+	// The controller needs the VPC's id from us. Looking it up from a pod fails
+	// under the hop limit of the instance metadata service, and it would crash in
+	// a loop.
+	setKnown(chartValues, "vpcId", cmp.Or(in.vpcID, in.observedString(keyLBControllerRelease, values+"vpcId")))
 	return release(in, readyOnceDeployed(in, keyLBControllerRelease), &helmv1beta1.ReleaseSpecForProvider{
 		Chart:               chart("aws-load-balancer-controller", "https://aws.github.io/eks-charts", lbControllerVersion),
 		Namespace:           ptr.To(lbControllerNamespace),
 		SkipCreateNamespace: ptr.To(true),
 		Wait:                ptr.To(true),
-		Values: &map[string]any{
-			"clusterName": in.clusterName,
-			"region":      in.region,
-			"vpcId":       in.vpcID,
-			// Our Services have the annotations that this webhook would set. It
-			// would block the creation of every Service in the cluster while the
-			// controller is down.
-			"enableServiceMutatorWebhook": false,
-			"serviceAccount":              map[string]any{"name": lbControllerServiceAccount},
-			"replicaCount":                replicas,
-		},
+		Values:              &chartValues,
 	})
 }
 

@@ -31,6 +31,9 @@ A component depends only on the input, never on another component, so the order 
 
 - A new resource needs an entry in `names.go`. Another composition resource name or `metadata.name` for an existing one deletes
   the live resource and creates a new one.
+- A resource that waits for something goes through `gate` (`compose.go`), which holds back only its first creation. One that is
+  there stays when the gate closes again, because Crossplane deletes what the function leaves out. What it needs from a status
+  that is gone, it takes from its own observed spec. Only the user's switch removes it.
 - The IAM documents have to stay the same strings, byte for byte. Another string is an update of every existing role and policy.
 - Nothing may change from one run to the next while nothing else does. Crossplane runs the function again when a composed resource
   changes, so a timestamp would keep it running for ever. The one exception is the nudge for k8gb, in steps of two minutes.

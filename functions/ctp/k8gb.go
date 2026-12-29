@@ -158,17 +158,17 @@ func (k8gb) Build(in *input) (built, error) {
 			})
 	}
 
-	// The load balancer has to be created with its addresses: adding them later
-	// replaces it.
 	var messages []string
-	switch {
-	case in.hasK8gbEIPs():
+	if in.publicSubnets() == 0 {
+		// No gate, but what the user asked for: the addresses go too, and AWS
+		// doesn't release one while a load balancer has it.
+		messages = []string{"k8gb-release: composed once the network has a public subnet"}
+	} else {
+		// The load balancer has to be created with its addresses: adding them later
+		// replaces it.
 		models[keyK8gbRelease] = k8gbRelease(in)
-	case in.publicSubnets() == 0:
-		messages = append(messages, "k8gb-release: composed once the network has a public subnet")
-	default:
-		messages = append(messages, fmt.Sprintf("k8gb-release: composed once every Elastic IP of its CoreDNS is allocated (%d of %d)",
-			len(in.k8gbEIPs), in.publicSubnets()))
+		messages = gate(in, models, in.hasK8gbEIPs(), fmt.Sprintf("every Elastic IP of its CoreDNS is allocated (%d of %d)",
+			len(in.k8gbEIPs), in.publicSubnets()), keyK8gbRelease)
 	}
 
 	if in.k8gbNudge.composed {
@@ -196,16 +196,24 @@ func k8gbEIP(in *input, key resource.Name) *ec2v1beta1.EIP {
 }
 
 func k8gbRelease(in *input) *helmv1beta1.Release {
-	var allocations []string
-	for _, ip := range in.k8gbEIPs {
-		allocations = append(allocations, ip.allocationID)
+	const allocationsAnnotation = "service.beta.kubernetes.io/aws-load-balancer-eip-allocations"
+	// Without some of its addresses the load balancer would be replaced. So it
+	// keeps the ones it has until all are known.
+	allocations := in.observedString(keyK8gbRelease,
+		"spec.forProvider.values.coredns.service.annotations["+allocationsAnnotation+"]")
+	if in.hasK8gbEIPs() {
+		var ids []string
+		for _, ip := range in.k8gbEIPs {
+			ids = append(ids, ip.allocationID)
+		}
+		allocations = strings.Join(ids, ",")
 	}
 	service := networkLoadBalancerAnnotations()
 	// Without this the controller builds a listener for UDP only.
 	service["service.beta.kubernetes.io/aws-load-balancer-enable-tcp-udp-listener"] = "true"
 	// The order doesn't matter, because a new address belongs to no zone. The
 	// number does: it has to be that of the public subnets.
-	service["service.beta.kubernetes.io/aws-load-balancer-eip-allocations"] = strings.Join(allocations, ",")
+	setKnown(service, allocationsAnnotation, allocations)
 
 	annotations := readyOnceDeployed(in, keyK8gbRelease)
 	annotations[externalNameAnnotation] = k8gbHelmRelease

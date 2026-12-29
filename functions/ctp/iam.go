@@ -13,7 +13,7 @@ func iamRole(in *input, key resource.Name, trustPolicy string) *iamv1beta1.Role 
 		Spec: &iamv1beta1.RoleSpec{
 			ProviderConfigRef: awsProviderConfig[iamv1beta1.RoleSpecProviderConfigRef](in),
 			ForProvider: &iamv1beta1.RoleSpecForProvider{
-				AssumeRolePolicy: ptr.To(trustPolicy),
+				AssumeRolePolicy: known(trustPolicy),
 				Tags:             identityTags(in, key),
 			},
 		},

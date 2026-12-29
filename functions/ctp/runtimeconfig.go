@@ -1,6 +1,10 @@
 package main
 
-import "github.com/crossplane/function-sdk-go/resource"
+import (
+	"slices"
+
+	"github.com/crossplane/function-sdk-go/resource"
+)
 
 // runtimeConfig tells UXP which features its packages can use. There is one
 // UpboundRuntimeConfig for all of them.
@@ -10,30 +14,35 @@ func (runtimeConfig) Build(in *input) (built, error) {
 	if !in.vpa.enabled && !in.knative.enabled {
 		return built{}, nil
 	}
+	// A feature that is on stays on until the user switches it off.
+	on := in.observedStrings(keyRuntimeConfig, "spec.forProvider.manifest.spec.capabilities")
 	var capabilities []any
 	spec := map[string]any{}
-	if in.vpa.enabled && in.deployed[keyVPARelease] {
+	if in.vpa.enabled && (in.deployed[keyVPARelease] || slices.Contains(on, "ProviderVPA")) {
 		capabilities = append(capabilities, "ProviderVPA")
 		if template := autoscalerTemplate(in.vpa); template != nil {
 			spec["verticalPodAutoscalerTemplate"] = template
 		}
 	}
-	if in.knative.enabled && in.knativeServes {
+	if in.knative.enabled && (in.knativeServes || slices.Contains(on, "FunctionKnativeRuntime")) {
 		capabilities = append(capabilities, "FunctionKnativeRuntime")
 	}
-	if len(capabilities) == 0 {
-		return built{messages: []string{"upbound-runtime-config: composed once vpa-release is deployed or knative-serving-cr serves"}}, nil
+	manifest := map[string]any{
+		"apiVersion": "pkg.upbound.io/v1beta1",
+		"kind":       "UpboundRuntimeConfig",
+		"metadata":   map[string]any{"name": "default"},
 	}
-	spec["capabilities"] = capabilities
-	resources, err := toComposedResources(in, map[resource.Name]any{
-		keyRuntimeConfig: object(in, map[string]any{
-			"apiVersion": "pkg.upbound.io/v1beta1",
-			"kind":       "UpboundRuntimeConfig",
-			"metadata":   map[string]any{"name": "default"},
-			"spec":       spec,
-		}),
-	})
-	return built{resources: resources}, err
+	// One that is there can be without a feature: the only one that was on is
+	// switched off, and the other isn't installed yet. provider-kubernetes gets
+	// stuck on a manifest with an empty spec.
+	if len(capabilities) > 0 {
+		spec["capabilities"] = capabilities
+		manifest["spec"] = spec
+	}
+	models := map[resource.Name]any{keyRuntimeConfig: object(in, manifest)}
+	messages := gate(in, models, len(capabilities) > 0, "vpa-release is deployed or knative-serving-cr serves", keyRuntimeConfig)
+	resources, err := toComposedResources(in, models)
+	return built{resources: resources, messages: messages}, err
 }
 
 // autoscalerTemplate has the bounds for what UXP's VerticalPodAutoscalers give

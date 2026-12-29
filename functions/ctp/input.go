@@ -46,8 +46,9 @@ type input struct {
 	// reports the cluster's OIDC issuer and its account, and without backups.
 	oidcHost        string
 	oidcProviderARN string
-	// backupRoleARN stays once uxp-release has it, also while the EKS doesn't
-	// report the cluster: UXP's controller restarts whenever it changes there.
+	// backupRoleARN stays once uxp-release or the service account has it, also
+	// while the EKS doesn't report the cluster: UXP's controller restarts whenever
+	// it changes in the release.
 	backupRoleARN string
 
 	// restorable is true once UXP's controller can read the backup to restore.
@@ -179,7 +180,8 @@ func (in *input) readCluster() {
 		in.oidcProviderARN = fmt.Sprintf("arn:aws:iam::%s:oidc-provider/%s", in.accountID, in.oidcHost)
 		in.backupRoleARN = in.roleARN(keyBackupRole)
 	} else {
-		in.backupRoleARN = in.observedString(keyUXPRelease, uxpRoleARNPath)
+		in.backupRoleARN = cmp.Or(in.observedString(keyUXPRelease, uxpRoleARNPath),
+			in.observedString(keyBackupServiceAccount, "spec.forProvider.manifest.metadata.annotations["+roleARNAnnotation+"]"))
 	}
 }
 
@@ -207,8 +209,11 @@ func (in *input) readRestore() {
 }
 
 // roleARN is the ARN of a role that is composed here, whose name in AWS is its
-// name in Kubernetes.
+// name in Kubernetes. It is empty until the EKS reports the account.
 func (in *input) roleARN(key resource.Name) string {
+	if in.accountID == "" {
+		return ""
+	}
 	return fmt.Sprintf("arn:aws:iam::%s:role/%s", in.accountID, in.objectName(key))
 }
 
@@ -227,6 +232,24 @@ func (in *input) observedString(name resource.Name, path string) string {
 		return ""
 	}
 	return stringAt(in.observed[name].Resource.Object, path)
+}
+
+// observedStrings is nil when the resource or the list isn't there.
+func (in *input) observedStrings(name resource.Name, path string) []string {
+	if !in.exists(name) {
+		return nil
+	}
+	list, _ := fieldpath.Pave(in.observed[name].Resource.Object).GetStringArray(path)
+	return list
+}
+
+// scaledUp reports whether the number of replicas at path is there and not 0.
+func (in *input) scaledUp(name resource.Name, path string) bool {
+	if !in.exists(name) {
+		return false
+	}
+	replicas, _ := in.observed[name].Resource.GetInteger(path)
+	return replicas > 0
 }
 
 // observedManifest is the object in the cluster that an Object has read, or nil.
@@ -254,17 +277,4 @@ func hasTrueCondition(object map[string]any, path, conditionType string) bool {
 		}
 	}
 	return false
-}
-
-// waitsForDeployment is the message of a gate that a Release opens.
-func waitsForDeployment(what string, releases ...resource.Name) string {
-	var names []string
-	for _, r := range releases {
-		names = append(names, string(r))
-	}
-	verb := "is"
-	if len(names) > 1 {
-		verb = "are"
-	}
-	return fmt.Sprintf("%s: composed once %s %s deployed", what, strings.Join(names, " and "), verb)
 }

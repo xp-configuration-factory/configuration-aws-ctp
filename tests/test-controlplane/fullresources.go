@@ -322,6 +322,8 @@ func addBackupAccess(c *catalog) {
 		"roleRef":      obj{"name": "my-ctp-backup-irsa"},
 		"policyArnRef": obj{"name": "my-ctp-backup-s3"},
 	})
+	// Both patch what the chart of UXP installed, so neither may delete it.
+	neverDeleted := withPolicies(provisionPolicies...)
 	c.inCluster("backup-sa", "my-ctp-backup-sa", obj{
 		"apiVersion": "v1",
 		"kind":       "ServiceAccount",
@@ -332,7 +334,7 @@ func addBackupAccess(c *catalog) {
 				"eks.amazonaws.com/role-arn": "arn:aws:iam::123456789012:role/my-ctp-backup-irsa",
 			},
 		},
-	})
+	}, neverDeleted)
 	c.inCluster("controller-restart", "my-ctp-controller-restart", obj{
 		"apiVersion": "apps/v1",
 		"kind":       "Deployment",
@@ -341,7 +343,7 @@ func addBackupAccess(c *catalog) {
 			"namespace":   "crossplane-system",
 			"annotations": obj{"kubectl.kubernetes.io/restartedAt": "{{ now }}"},
 		},
-	})
+	}, neverDeleted)
 }
 
 // The license, and the UXP features that need one.

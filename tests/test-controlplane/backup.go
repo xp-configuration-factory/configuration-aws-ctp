@@ -94,16 +94,25 @@ func backupCases() []testCase {
 			expected: list{expect(releaseType, "test-cp-uxp", exactValues(withRole))},
 		},
 
-		// The same with the OIDC issuer still there, which keeps the ServiceAccount composed. It has the role too, not an
-		// empty one.
+		// The same with the OIDC issuer still there. The IAM role needs both: without the account its trust policy would
+		// name no provider. So on a control plane that has no role yet it waits, and the ServiceAccount that is there keeps
+		// the one it has.
 		{
 			name: "backup-cluster-arn-gone-issuer-known",
 			xr:   xr(obj{"backup": backupOn}),
 			observed: list{
 				observedCluster(obj{"oidcIssuerUrl": "https://oidc.eks.us-east-1.amazonaws.com/id/ABC123XYZ"}),
 				observed(releaseType, "test-cp-uxp", "uxp-release", obj{"spec": withRole, "status": deployed}),
+				observed(objectType, "test-cp-backup-sa", "backup-sa", nil),
 			},
 			expected: list{
+				expectXR(composes(resourceRefs(slices.Concat(smallest, []ref{
+					{bucketType, "test-cp-backup-bucket"},
+					{objectType, "test-cp-backup-config"},
+					{objectType, "test-cp-backup-rbac"},
+					{objectType, "test-cp-backup-rbac-binding"},
+					{objectType, "test-cp-backup-sa"},
+				})))),
 				expect(releaseType, "test-cp-uxp", exactValues(withRole)),
 				expect(objectType, "test-cp-backup-sa", manifest(obj{"metadata": obj{"annotations": roleAnnotation(roleARN)}})),
 			},

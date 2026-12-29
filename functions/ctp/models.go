@@ -63,12 +63,18 @@ func object(in *input, manifest map[string]any) *kubernetesv1alpha1.Object {
 	}
 }
 
-// watched is an object that another controller owns. Its Object never changes
-// it.
+// watched is an object that another controller owns. Its Object has policies of
+// its own instead of those of the managementMode.
 func watched(in *input, policies []string, manifest map[string]any) *kubernetesv1alpha1.Object {
 	o := object(in, manifest)
 	o.Spec.ManagementPolicies = policyItems[kubernetesv1alpha1.ObjectSpecManagementPoliciesItem](policies)
 	return o
+}
+
+// patched is an object that a Helm release installed, of which the manifest has
+// only what is added. Its Object never deletes it, in any mode.
+func patched(in *input, manifest map[string]any) *kubernetesv1alpha1.Object {
+	return watched(in, in.policiesWithoutDelete(), manifest)
 }
 
 // loadBalancerGate are the management policies of an Object that watches a
@@ -108,6 +114,22 @@ func policyItems[T ~string](policies []string) *[]T {
 		out[i] = T(p)
 	}
 	return &out
+}
+
+// known is nil for an empty string, and setKnown leaves its key out. A value that
+// comes from a status, and that no observed resource has either, is never written
+// as an empty one.
+func known(value string) *string {
+	if value == "" {
+		return nil
+	}
+	return &value
+}
+
+func setKnown(object map[string]any, key, value string) {
+	if value != "" {
+		object[key] = value
+	}
 }
 
 // identityTags find a resource in AWS without prior state: AWS assigns most
