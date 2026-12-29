@@ -58,7 +58,10 @@ func backupStatus(in *input) *awsv1alpha1.ControlPlaneStatusControlplaneBackup {
 	if !in.backup.enabled {
 		return nil
 	}
-	s := &awsv1alpha1.ControlPlaneStatusControlplaneBackup{Enabled: ptr.To("yes"), BucketArn: ptr.To(in.backup.bucketArn)}
+	s := &awsv1alpha1.ControlPlaneStatusControlplaneBackup{Enabled: ptr.To("yes")}
+	if in.backup.bucket != "" {
+		s.BucketArn = ptr.To(bucketARN(in.backup.bucket))
+	}
 	if in.backupRoleARN != "" {
 		s.RoleArn = ptr.To(in.backupRoleARN)
 	}
@@ -142,6 +145,17 @@ func conditions(in *input) *[]awsv1alpha1.ControlPlaneStatusControlplaneConditio
 	if in.licenseHolder != "" {
 		add("LicenseConflict", "True", "DuplicateSecret", fmt.Sprintf(
 			"License secret is already claimed by ControlPlane '%s'. Each ControlPlane must use a unique license secret.", in.licenseHolder))
+	}
+	if in.backup.enabled && !in.backup.located {
+		message := "Backup is on, but spec.parameters.backup.location is missing or isn't the ARN of an S3 bucket"
+		if in.backup.bucket != "" {
+			arn := bucketARN(in.backup.bucket)
+			message += fmt.Sprintf(". What is composed of the backup stays and uses the bucket %s, but a part that is missing "+
+				"isn't composed. Set the location to %s to keep this bucket.", arn, arn)
+		} else {
+			message += ", so nothing is backed up. Set it to the ARN of the bucket for the backups."
+		}
+		add("BackupLocationMissing", "True", "MissingField", message)
 	}
 	if in.k8gb.enabled && in.publicSubnets() == 0 {
 		add("K8gbInstall", "False", "NoPublicSubnet", "k8gb is enabled but the network has no public subnet, so the "+

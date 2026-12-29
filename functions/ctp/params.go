@@ -74,9 +74,13 @@ type autoscalingParameters struct {
 }
 
 type backupParameters struct {
-	enabled   bool
-	bucketArn string
-	bucket    string // the name in bucketArn
+	enabled bool
+	// located is true when backup.location is the ARN of a bucket. The XRD doesn't
+	// ask for one.
+	located bool
+	// bucket is the name of the bucket in backup.location. Without one it is that
+	// of the bucket in use, which newInput reads, or empty.
+	bucket string
 	// bucketRegion may differ from the cluster's region, so that the backups
 	// survive the loss of that one.
 	bucketRegion string
@@ -147,11 +151,11 @@ func parseParameters(in *awsv1alpha1.ControlPlaneSpecParameters) (*parameters, e
 	b := ptr.Deref(in.Backup, awsv1alpha1.ControlPlaneSpecParametersBackup{})
 	p.backup = backupParameters{
 		enabled:      isYes(b.Enabled),
-		bucketArn:    ptr.Deref(b.Location, ""),
 		bucket:       bucketName(ptr.Deref(b.Location, "")),
 		bucketRegion: ptr.Deref(b.BucketRegion, ""),
 		schedule:     ptr.Deref(b.Schedule, ""),
 	}
+	p.backup.located = p.backup.bucket != ""
 	if p.backup.bucketRegion == "" {
 		p.backup.bucketRegion = p.region
 	}
@@ -230,15 +234,17 @@ func defaultSubnets(region string) []subnet {
 	}
 }
 
-var bucketARN = regexp.MustCompile(`^arn:aws:s3:::([a-z0-9][a-z0-9.-]*[a-z0-9])$`)
+var bucketARNPattern = regexp.MustCompile(`^arn:aws:s3:::([a-z0-9][a-z0-9.-]*[a-z0-9])$`)
 
 // bucketName is the name in the ARN of an S3 bucket, or empty.
 func bucketName(arn string) string {
-	if m := bucketARN.FindStringSubmatch(arn); m != nil {
+	if m := bucketARNPattern.FindStringSubmatch(arn); m != nil {
 		return m[1]
 	}
 	return ""
 }
+
+func bucketARN(name string) string { return "arn:aws:s3:::" + name }
 
 // k8gbGeoTag defaults to the region and the id: the region alone would be the
 // same for two control planes in it.

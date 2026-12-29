@@ -2,7 +2,9 @@ package main
 
 import (
 	_ "embed"
+	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -45,18 +47,38 @@ func serviceAccountTrustPolicy(oidcProviderARN, oidcHost, namespace, serviceAcco
 		oidcProviderARN, oidcHost+":sub", "system:serviceaccount:"+namespace+":"+serviceAccount)
 }
 
-// bucketPolicy lets a role read and write the objects of one bucket, and only
-// read those of source, unless that is empty.
+// bucketPolicy lets a role read and write the objects of bucket, and only read
+// those of source. Either can be empty, but not both.
 func bucketPolicy(bucket, source string) string {
-	statements := bucketStatement(bucket, `"s3:ListBucket", "s3:GetObject", "s3:PutObject", "s3:DeleteObject"`)
+	var statements []string
+	if bucket != "" {
+		statements = append(statements, bucketStatement(bucket, `"s3:ListBucket", "s3:GetObject", "s3:PutObject", "s3:DeleteObject"`))
+	}
 	if source != "" {
 		// The region of this bucket isn't known: see backupConfig.
-		statements += ", " + bucketStatement(source, `"s3:ListBucket", "s3:GetBucketLocation", "s3:GetObject"`)
+		statements = append(statements, bucketStatement(source, `"s3:ListBucket", "s3:GetBucketLocation", "s3:GetObject"`))
 	}
-	return `{"Version": "2012-10-17", "Statement": [` + statements + `]}`
+	return `{"Version": "2012-10-17", "Statement": [` + strings.Join(statements, ", ") + `]}`
+}
+
+// writableBucket is the bucket that a document of bucketPolicy lets the role
+// write to, or empty.
+func writableBucket(document string) string {
+	var policy struct {
+		Statement []struct{ Action, Resource []string }
+	}
+	if err := json.Unmarshal([]byte(document), &policy); err != nil {
+		return ""
+	}
+	for _, s := range policy.Statement {
+		if slices.Contains(s.Action, "s3:PutObject") && len(s.Resource) > 0 {
+			return bucketName(s.Resource[0])
+		}
+	}
+	return ""
 }
 
 func bucketStatement(bucket, actions string) string {
-	arn := "arn:aws:s3:::" + bucket
+	arn := bucketARN(bucket)
 	return fmt.Sprintf(`{"Effect": "Allow", "Action": [%s], "Resource": [%q, %q]}`, actions, arn, arn+"/*")
 }

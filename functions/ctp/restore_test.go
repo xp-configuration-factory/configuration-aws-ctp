@@ -23,10 +23,9 @@ func beforeRestore() observations {
 
 // The Restore waits for everything that UXP needs to read the backup.
 func TestRestoreGate(t *testing.T) {
-	ownBucket := with(everything(), obj{"backup": obj{
-		"enabled": "yes", "location": "arn:aws:s3:::my-ctp-backups",
-		"installFrom": obj{"location": "arn:aws:s3:::my-ctp-backups", "name": "b1"},
-	}})
+	ownBucket := fromOwnBucket()
+	locationGone := beforeRestore().but(keyBackupSourceConfig, nil)
+	locationGone[keyBackupBucket]["metadata"].(obj)["annotations"] = obj{externalNameAnnotation: "my-ctp-backups"}
 	noRole := beforeRestore()
 	delete(noRole[keyUXPRelease], "spec")
 	cases := map[string]struct {
@@ -36,6 +35,7 @@ func TestRestoreGate(t *testing.T) {
 	}{
 		"Open":                      {everything(), beforeRestore(), true},
 		"OpenForOwnBucket":          {ownBucket, beforeRestore().but(keyBackupSourceConfig, nil), true},
+		"OwnBucketLocationGone":     {withoutLocation(ownBucket), locationGone, true},
 		"UXPNotDeployed":            {everything(), beforeRestore().but(keyUXPRelease, obj{"atProvider": obj{"state": "pending-install"}}), false},
 		"UXPWithoutRole":            {everything(), noRole, false},
 		"PolicyNotAttached":         {everything(), beforeRestore().but(keyBackupPolicyAttachment, obj{}), false},

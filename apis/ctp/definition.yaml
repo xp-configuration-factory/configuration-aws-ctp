@@ -197,7 +197,13 @@ spec:
                         enum: ["yes", "no"]
                       location:
                         type: string
-                        description: S3 bucket ARN for backup storage. Required when backup is enabled. The bucket is created if it does not already exist and is never deleted by Crossplane.
+                        description: >-
+                          S3 bucket ARN for backup storage. The bucket is created if it does not
+                          already exist and is never deleted by Crossplane. Needed when backup is
+                          enabled: without it nothing is backed up, and the BackupLocationMissing
+                          condition in status.controlplane.conditions says so. installFrom works
+                          without it. Taking it out later deletes neither the bucket nor the access
+                          to it, and existing backup resources keep using that bucket.
                         pattern: '^arn:aws:s3:::[a-z0-9][a-z0-9.-]*[a-z0-9]$'
                       bucketRegion:
                         type: string
@@ -425,7 +431,10 @@ spec:
                         description: Whether backup is enabled for this control plane.
                         type: string
                       bucketArn:
-                        description: S3 bucket ARN configured as the backup destination.
+                        description: >-
+                          ARN of the S3 bucket that the backups go to: backup.location, or the
+                          bucket that is there already when the location was taken out. Missing
+                          without either.
                         type: string
                       roleArn:
                         description: ARN of the IRSA IAM role created for the UXP backup controller.
@@ -528,6 +537,8 @@ spec:
                       others are listed only while they apply. NodeGroupTypeImmutable:
                       nodes.instanceType was changed, which a running node group can't follow.
                       LicenseConflict: another ControlPlane owns the license Secret.
+                      BackupLocationMissing: backup is enabled without a backup.location, so
+                      what needs its bucket isn't composed, but what is there already stays.
                       K8gbInstall: k8gb is enabled, but its installation is on hold.
                     type: array
                     items:
@@ -536,14 +547,14 @@ spec:
                         type:
                           description: >-
                             What the condition is about: Ready, NodeGroupTypeImmutable,
-                            LicenseConflict or K8gbInstall.
+                            LicenseConflict, BackupLocationMissing or K8gbInstall.
                           type: string
                         status:
                           description: >-
                             "True" or "False". Ready is "True" when all resources composed so
-                            far are synced and ready. NodeGroupTypeImmutable and LicenseConflict are
-                            "True" while the problem exists, K8gbInstall is "False" while the
-                            installation is on hold.
+                            far are synced and ready. NodeGroupTypeImmutable, LicenseConflict and
+                            BackupLocationMissing are "True" while the problem exists, K8gbInstall
+                            is "False" while the installation is on hold.
                           type: string
                         reason:
                           description: Short CamelCase reason for the status, for example Creating or DuplicateSecret.

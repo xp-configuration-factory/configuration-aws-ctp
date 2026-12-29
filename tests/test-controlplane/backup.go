@@ -46,6 +46,49 @@ func backupCases() []testCase {
 			},
 		},
 
+		// The XRD doesn't ask for a location. Without one nothing is composed that needs the bucket, also not once UXP
+		// runs, and a condition says what is missing. The rest of the backup is there.
+		{
+			name:     "backup-without-location",
+			xr:       xr(obj{"backup": obj{"enabled": "yes", "schedule": "@daily"}}),
+			observed: uxpWithBackupRole(),
+			expected: list{
+				expectXR(merge(
+					composes(resourceRefs(slices.Concat(smallest, backupWithoutBucket))),
+					status(obj{
+						"backup":     exact(obj{"enabled": "yes", "roleArn": roleARN}),
+						"conditions": list{obj{"type": "Ready"}, locationMissing(nothingBackedUp)},
+					}),
+				)),
+			},
+		},
+
+		// A restore needs no location: the policy is for the bucket that it reads, and for no other.
+		{
+			name: "install-from-without-location",
+			xr: xr(obj{"backup": obj{
+				"enabled":     "yes",
+				"installFrom": installFrom["installFrom"],
+			}}),
+			observed: append(uxpWithBackupRole(),
+				observed(roleAttachmentType, "test-cp-backup-attach", "backup-policy-attachment", ready),
+				observed(objectType, "test-cp-backup-source-config", "backup-source-config", ready)),
+			expected: list{
+				expect(policyType, "test-cp-backup-s3", forProvider(obj{"policy": onlySourceBucketPolicy})),
+				expect(objectType, "test-cp-backup-source-config", manifest(exact(sourceConfig).(obj))),
+				expect(objectType, "test-cp-backup-restore", manifest(exact(restoreOf("test-cp-backup-source", "old-cp-backup-002")).(obj))),
+				expectXR(merge(
+					composes(resourceRefs(slices.Concat(smallest, backupWithoutBucket, []ref{
+						{policyType, "test-cp-backup-s3"},
+						{roleAttachmentType, "test-cp-backup-attach"},
+						{objectType, "test-cp-backup-source-config"},
+						{objectType, "test-cp-backup-restore"},
+					}))),
+					conditions(obj{"type": "Ready"}, locationMissing(nothingBackedUp)),
+				)),
+			},
+		},
+
 		// UXP's own Backup, BackupSchedule and Restore objects can run again in the control plane that is restored
 		// from a backup that has them.
 		{
@@ -259,6 +302,15 @@ func backupCases() []testCase {
 	}
 }
 
+// nothingBackedUp is what the condition says while there is no bucket either.
+const nothingBackedUp = "Backup is on, but spec.parameters.backup.location is missing or isn't the ARN of an S3 bucket, so " +
+	"nothing is backed up. Set it to the ARN of the bucket for the backups."
+
+// locationMissing is the condition of an XR whose backup is on without a usable location.
+func locationMissing(message string) obj {
+	return obj{"type": "BackupLocationMissing", "status": "True", "reason": "MissingField", "message": message}
+}
+
 // installFrom restores from another bucket than the control plane's own, which is in another region than its cluster.
 var installFrom = merge(backupOn, obj{
 	"bucketRegion": "us-west-2",
@@ -314,14 +366,18 @@ const (
 		`"Resource": ["arn:aws:s3:::my-backup-bucket", "arn:aws:s3:::my-backup-bucket/*"]}`
 	ownBucketPolicy = `{"Version": "2012-10-17", "Statement": [` + ownBucketStatement + `]}`
 	// The source is only read.
-	sourceBucketPolicy = `{"Version": "2012-10-17", "Statement": [` + ownBucketStatement + `, {"Effect": "Allow", ` +
+	sourceBucketStatement = `{"Effect": "Allow", ` +
 		`"Action": ["s3:ListBucket", "s3:GetBucketLocation", "s3:GetObject"], ` +
-		`"Resource": ["arn:aws:s3:::old-cp-bucket", "arn:aws:s3:::old-cp-bucket/*"]}]}`
+		`"Resource": ["arn:aws:s3:::old-cp-bucket", "arn:aws:s3:::old-cp-bucket/*"]}`
+	sourceBucketPolicy     = `{"Version": "2012-10-17", "Statement": [` + ownBucketStatement + `, ` + sourceBucketStatement + `]}`
+	onlySourceBucketPolicy = `{"Version": "2012-10-17", "Statement": [` + sourceBucketStatement + `]}`
 )
 
-// withBackupAccess is a control plane whose UXP runs with the role for the backups, but for the resources missing.
-func withBackupAccess(missing ...string) list {
-	out := list{
+var ready = obj{"status": obj{"conditions": list{isReady()}}}
+
+// uxpWithBackupRole is a control plane whose UXP runs with the role for the backups.
+func uxpWithBackupRole() list {
+	return list{
 		observedCluster(obj{
 			"clusterArn":    "arn:aws:eks:us-east-1:123456789012:cluster/test-cp-abc12345",
 			"oidcIssuerUrl": "https://oidc.eks.us-east-1.amazonaws.com/id/ABC123XYZ",
@@ -331,7 +387,11 @@ func withBackupAccess(missing ...string) list {
 			"status": deployed,
 		}),
 	}
-	ready := obj{"status": obj{"conditions": list{isReady()}}}
+}
+
+// withBackupAccess is one whose UXP can read the backups, too, but for the resources missing.
+func withBackupAccess(missing ...string) list {
+	out := uxpWithBackupRole()
 	if !slices.Contains(missing, "backup-policy-attachment") {
 		out = append(out, observed(roleAttachmentType, "test-cp-backup-attach", "backup-policy-attachment", ready))
 	}
@@ -342,18 +402,22 @@ func withBackupAccess(missing ...string) list {
 
 // composesBackup expects the XR to compose the smallest control plane, its backup with access to the bucket, and more.
 func composesBackup(more ...ref) obj {
-	return expectXR(composes(resourceRefs(slices.Concat(smallest, []ref{
+	return expectXR(composes(resourceRefs(slices.Concat(smallest, backupWithoutBucket, []ref{
 		{bucketType, "test-cp-backup-bucket"},
 		{objectType, "test-cp-backup-config"},
-		{objectType, "test-cp-backup-rbac"},
-		{objectType, "test-cp-backup-rbac-binding"},
-		{oidcProviderType, "test-cp-oidc"},
-		{roleType, "test-cp-backup-irsa"},
 		{policyType, "test-cp-backup-s3"},
 		{roleAttachmentType, "test-cp-backup-attach"},
-		{objectType, "test-cp-backup-sa"},
-		{objectType, "test-cp-controller-restart"},
 	}, more))))
+}
+
+// backupWithoutBucket is what a backup composes that doesn't need its bucket, once UXP runs.
+var backupWithoutBucket = []ref{
+	{objectType, "test-cp-backup-rbac"},
+	{objectType, "test-cp-backup-rbac-binding"},
+	{oidcProviderType, "test-cp-oidc"},
+	{roleType, "test-cp-backup-irsa"},
+	{objectType, "test-cp-backup-sa"},
+	{objectType, "test-cp-controller-restart"},
 }
 
 // exactValues expects the complete values of a release, and nothing about the rest of its forProvider.

@@ -58,13 +58,14 @@ var keptExternalNames = map[string]string{
 	"oidc-provider":            "arn:aws:iam::123456789012:oidc-provider/oidc.eks.eu-west-1.amazonaws.com/id/ABC123XYZ",
 }
 
-// fullObserved is the resource as Crossplane reads it back. Without its name and its namespace it would be ignored.
+// fullObserved is the resource as Crossplane reads it back, with the annotations that the function gave it. Without its
+// name and its namespace it would be ignored.
 func fullObserved(key string, fields, annotations obj) obj {
 	r := fullResources.get(key)
 	return observedAs(r.resourceType, obj{
 		"name":        r.name,
 		"namespace":   fullNamespace,
-		"annotations": merge(obj{resourceName: key}, annotations),
+		"annotations": merge(r.annotations, annotations),
 	}, fields)
 }
 
@@ -335,8 +336,26 @@ func fullCases() []testCase {
 		gateClosed("full-elastic-ip-not-reported", "k8gb-eip-1", nil),
 		gateClosed("full-pod-identity-not-ready", "lb-controller-pia", nil),
 
+		locationTakenOut(),
 		switchedOff(),
 	}
+}
+
+// locationTakenOut has everything there, and an XR whose backup is still on but no longer has a location. The bucket,
+// what uses it and UXP's access to it stay as they are.
+func locationTakenOut() testCase {
+	expected := list{composesExactly(fullResources.keys, "True", exact(merge(settledStatus, obj{
+		"conditions": append(slices.Clone(settledStatus["conditions"].(list)), locationMissing(
+			"Backup is on, but spec.parameters.backup.location is missing or isn't the ARN of an S3 bucket. What is "+
+				"composed of the backup stays and uses the bucket arn:aws:s3:::my-ctp-backups, but a part that is missing "+
+				"isn't composed. Set the location to arn:aws:s3:::my-ctp-backups to keep this bucket.")),
+	})))}
+	for _, key := range fullResources.keys {
+		expected = append(expected, wholeOnceSettled(key))
+	}
+	backup := merge(fullParameters["backup"].(obj))
+	delete(backup, "location")
+	return fullCase("full-location-taken-out", obj{"backup": backup}, settled(), expected)
 }
 
 // switchedOff has everything there, and an XR that asks for none of the add-ons any more. What was theirs goes.
