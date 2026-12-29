@@ -99,6 +99,56 @@ func TestRestoreHappensOnce(t *testing.T) {
 	}
 }
 
+// Earlier versions composed a Restore that UXP refuses. Its Object stays, but it
+// gets the Restore that UXP accepts only once that can work.
+func TestRestoreFromEarlierVersion(t *testing.T) {
+	restoreWith := func(spec obj) obj {
+		return obj{
+			"apiVersion": "admin.uxp.upbound.io/v1beta1", "kind": "Restore", "metadata": obj{"name": "my-ctp-restore"}, "spec": spec,
+		}
+	}
+	refused := restoreWith(obj{
+		"backupRef": obj{"name": "b1"},
+		"backupLocation": obj{
+			"provider": "AWS", "bucket": "old-backups", "credentials": obj{"source": "InjectedIdentity"},
+			"config": obj{"endpoint": "s3.amazonaws.com", "region": "eu-west-1"},
+		},
+	})
+	valid := restoreWith(obj{"configRef": obj{"name": "my-ctp-backup-source"}, "backupName": "b1"})
+	otherBackup := restoreWith(obj{"configRef": obj{"name": "my-ctp-backup-source"}, "backupName": "b0"})
+	open, closed := beforeRestore(), beforeRestore().but(keyBackupSourceConfig, nil)
+	waits := []string{"backup-restore: replaced once uxp-release is deployed with the backup role, backup-policy-attachment and " +
+		"backup-source-config are ready, and a requested license is installed"}
+	cases := map[string]struct {
+		observed observations
+		there    obj
+		want     any
+		messages []string
+	}{
+		"Waits":    {closed, refused, refused, waits},
+		"Restores": {open, refused, valid, nil},
+		// One that UXP accepts follows backup.installFrom, whatever the gate does.
+		"Accepted": {closed, otherBackup, valid, nil},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			o := tc.observed.but(keyBackupRestore, nil)
+			o[keyBackupRestore] = settled().but(keyBackupRestore, obj{})[keyBackupRestore]
+			o[keyBackupRestore]["spec"] = obj{"managementPolicies": []any{"*"}, "forProvider": obj{"manifest": tc.there}}
+			rsp := run(t, everything(), options{observed: o})
+			if diff := cmp.Diff(tc.want, at(rsp, keyBackupRestore, "spec", "forProvider", "manifest")); diff != "" {
+				t.Errorf("manifest (-want +got):\n%s", diff)
+			}
+			if diff := cmp.Diff([]any{"Observe", "Create"}, at(rsp, keyBackupRestore, "spec", "managementPolicies")); diff != "" {
+				t.Errorf("management policies (-want +got):\n%s", diff)
+			}
+			if diff := cmp.Diff(tc.messages, messages(rsp, fnv1.Severity_SEVERITY_NORMAL)); diff != "" {
+				t.Errorf("messages (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
 // Nothing about a restore is left when it isn't asked for.
 func TestNoRestore(t *testing.T) {
 	for name, backup := range map[string]obj{

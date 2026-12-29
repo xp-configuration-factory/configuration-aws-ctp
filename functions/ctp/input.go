@@ -254,10 +254,15 @@ func (in *input) scaledUp(name resource.Name, path string) bool {
 
 // observedManifest is the object in the cluster that an Object has read, or nil.
 func (in *input) observedManifest(name resource.Name) map[string]any {
+	return in.observedObject(name, "status.atProvider.manifest")
+}
+
+// observedObject is nil when the resource or the field isn't there.
+func (in *input) observedObject(name resource.Name, path string) map[string]any {
 	if !in.exists(name) {
 		return nil
 	}
-	v, _ := fieldpath.Pave(in.observed[name].Resource.Object).GetValue("status.atProvider.manifest")
+	v, _ := fieldpath.Pave(in.observed[name].Resource.Object).GetValue(path)
 	m, _ := v.(map[string]any)
 	return m
 }

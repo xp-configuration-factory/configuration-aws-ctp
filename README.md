@@ -196,6 +196,11 @@ control plane `region`; only the S3 bucket and its UXP `BackupConfig` use `bucke
 
 #### Restoring a backup
 
+> **Before upgrading:** earlier versions of this package composed a `Restore` that UXP refuses, so
+> `backup.installFrom` did nothing. Now it restores. If a `ControlPlane` that is in use has
+> `installFrom` set, **remove it before the upgrade**: otherwise the old backup overwrites what is in
+> that control plane.
+
 To change the node instance type, or after losing a control plane, provision a new `ControlPlane`
 that starts from a backup of the old one:
 

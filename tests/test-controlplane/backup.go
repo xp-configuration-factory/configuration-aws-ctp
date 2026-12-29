@@ -186,6 +186,32 @@ func backupCases() []testCase {
 			},
 		},
 
+		// Earlier versions composed a Restore that UXP refuses. Until UXP's controller can read the backup, the Object that
+		// is left of it keeps that one, because a valid one would be created at once.
+		{
+			name:     "install-from-upgraded-waits",
+			xr:       xr(obj{"backup": installFrom}),
+			observed: append(withBackupAccess("backup-policy-attachment"), refusedRestoreObject()),
+			expected: list{
+				expect(objectType, "test-cp-backup-restore", merge(
+					policies(list{"Observe", "Create"}),
+					manifest(exact(refusedRestore).(obj)),
+				)),
+				composesBackup(ref{objectType, "test-cp-backup-source-config"}, ref{objectType, "test-cp-backup-restore"}),
+			},
+		},
+		{
+			name:     "install-from-upgraded-restores",
+			xr:       xr(obj{"backup": installFrom}),
+			observed: append(withBackupAccess(), refusedRestoreObject()),
+			expected: list{
+				expect(objectType, "test-cp-backup-restore", merge(
+					policies(list{"Observe", "Create"}),
+					manifest(exact(restoreOf("test-cp-backup-source", "old-cp-backup-002")).(obj)),
+				)),
+			},
+		},
+
 		// The backup is in the control plane's own bucket, which it can read already.
 		{
 			name: "install-from-own-bucket",
@@ -258,6 +284,28 @@ func restoreOf(config, backup string) obj {
 		"metadata":   obj{"name": "test-cp-restore"},
 		"spec":       obj{"configRef": obj{"name": config}, "backupName": backup},
 	}
+}
+
+// refusedRestore is what earlier versions composed for installFrom. UXP's Restore has neither of the two fields.
+var refusedRestore = obj{
+	"apiVersion": "admin.uxp.upbound.io/v1beta1",
+	"kind":       "Restore",
+	"metadata":   obj{"name": "test-cp-restore"},
+	"spec": obj{
+		"backupRef": obj{"name": "old-cp-backup-002"},
+		"backupLocation": obj{
+			"provider":    "AWS",
+			"bucket":      "old-cp-bucket",
+			"credentials": obj{"source": "InjectedIdentity"},
+			"config":      obj{"endpoint": "s3.amazonaws.com", "region": "us-west-2"},
+		},
+	},
+}
+
+func refusedRestoreObject() obj {
+	return observed(objectType, "test-cp-backup-restore", "backup-restore", obj{
+		"spec": merge(policies(list{"*"}), manifest(refusedRestore)),
+	})
 }
 
 const (
