@@ -203,7 +203,8 @@ spec:
                           enabled: without it nothing is backed up, and the BackupLocationMissing
                           condition in status.controlplane.conditions says so. installFrom works
                           without it. Taking it out later deletes neither the bucket nor the access
-                          to it, and existing backup resources keep using that bucket.
+                          to it, and existing backup resources keep using that bucket, in its
+                          region.
                           After a change to another bucket, that one is created if missing, in
                           bucketRegion, and UXP gets access to it. The old bucket stays with its
                           backups, but nothing manages it any more, and UXP loses its access to it,
@@ -215,9 +216,13 @@ spec:
                       bucketRegion:
                         type: string
                         description: >-
-                          AWS region for the backup S3 bucket. Defaults to the control plane's
-                          region. Set this to a different region than the cluster for cross-region
-                          disaster recovery, so backups survive a full outage of the cluster's region.
+                          AWS region for the backup S3 bucket. With a location it defaults to the
+                          control plane's region. Set this to a different region than the cluster for
+                          cross-region disaster recovery, so backups survive a full outage of the
+                          cluster's region. Once location is taken out, the backup keeps the region
+                          that the AWS provider reports for the bucket in use, also when bucketRegion
+                          is changed or taken out; bucketRegion then counts only while no region is
+                          reported.
                       schedule:
                         type: string
                         description: >-

@@ -194,6 +194,11 @@ full regional outage does not take out both the control plane and its backups â€
 cross-region disaster recovery. The EKS cluster and all other resources stay in the
 control plane `region`; only the S3 bucket and its UXP `BackupConfig` use `bucketRegion`.
 
+That default holds while `backup.location` is set. Once you take the location out, existing backup
+resources keep using their bucket, in the region that the AWS provider reports for it, also when you
+change `backup.bucketRegion` or take it out. `bucketRegion` then counts only while no region is
+reported.
+
 When you change `backup.location` to another bucket:
 
 - **The new bucket** is created if it does not already exist, in `backup.bucketRegion`, and UXP gets
