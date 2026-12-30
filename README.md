@@ -194,6 +194,18 @@ full regional outage does not take out both the control plane and its backups â€
 cross-region disaster recovery. The EKS cluster and all other resources stay in the
 control plane `region`; only the S3 bucket and its UXP `BackupConfig` use `bucketRegion`.
 
+When you change `backup.location` to another bucket:
+
+- **The new bucket** is created if it does not already exist, in `backup.bucketRegion`, and UXP gets
+  access to it.
+- **The old bucket** stays with its backups, but nothing manages it any more: delete it yourself when
+  you no longer need them. UXP loses its access to it, except for read access if it is
+  `backup.installFrom.location`.
+- **Existing backups** aren't copied to the new bucket.
+- **In `managementMode: ObserveOnly`** nothing is created or changed, so UXP stays with the old
+  bucket, and the `ControlPlane` isn't Ready while the new one doesn't exist.
+- **In `managementMode: Deprovision`** no new bucket is created, and UXP stays with the old one.
+
 #### Restoring a backup
 
 > **Before upgrading:** earlier versions of this package composed a `Restore` that UXP refuses, so

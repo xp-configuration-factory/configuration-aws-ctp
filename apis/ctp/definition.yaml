@@ -204,6 +204,13 @@ spec:
                           condition in status.controlplane.conditions says so. installFrom works
                           without it. Taking it out later deletes neither the bucket nor the access
                           to it, and existing backup resources keep using that bucket.
+                          After a change to another bucket, that one is created if missing, in
+                          bucketRegion, and UXP gets access to it. The old bucket stays with its
+                          backups, but nothing manages it any more, and UXP loses its access to it,
+                          except for read access if it is installFrom.location. Existing backups
+                          aren't copied. In managementMode ObserveOnly and Deprovision no bucket is
+                          created and UXP stays with the old one; in ObserveOnly the ControlPlane
+                          isn't Ready while the new bucket doesn't exist.
                         pattern: '^arn:aws:s3:::[a-z0-9][a-z0-9.-]*[a-z0-9]$'
                       bucketRegion:
                         type: string
