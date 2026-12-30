@@ -34,6 +34,10 @@ A component depends only on the input, never on another component, so the order 
 - A resource that waits for something goes through `gate` (`compose.go`), which holds back only its first creation. One that is
   there stays when the gate closes again, because Crossplane deletes what the function leaves out. What it needs from a status
   that is gone, it takes from its own observed spec. Only the user's switch removes it.
+- The provider can't change the bucket of a `Bucket`. When `backup.location` changes, `backup-bucket` is left out, so that
+  Crossplane deletes it, and then composed again for the new bucket (`backup.go`). That never deletes the old bucket, which has
+  backups: a `Bucket` with `Delete` in its policies, from an earlier version, first loses it. In mode `Deprovision` the `Bucket`
+  stays for the old bucket, because a new one would only be left behind.
 - The IAM documents have to stay the same strings, byte for byte. Another string is an update of every existing role and policy.
 - Nothing may change from one run to the next while nothing else does. Crossplane runs the function again when a composed resource
   changes, so a timestamp would keep it running for ever. The one exception is the nudge for k8gb, in steps of two minutes.

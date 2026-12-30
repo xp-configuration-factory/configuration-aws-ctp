@@ -259,6 +259,22 @@ func TestBucketInUse(t *testing.T) {
 	}
 }
 
+// The provider reports which bucket the Bucket is for. That goes before the external
+// name, which can be the one of a location that never got its bucket.
+func TestReportedBucketInUse(t *testing.T) {
+	there := settled().but(keyBackupBucket, obj{"atProvider": obj{"id": "before-backups"}})
+	there[keyBackupBucket]["metadata"].(obj)["annotations"] = obj{externalNameAnnotation: "my-ctp-backups"}
+	rsp := run(t, withoutLocation(withoutSource()), options{observed: there})
+	got := []any{
+		annotation(rsp, keyBackupBucket, externalNameAnnotation),
+		at(rsp, keyBackupConfig, "spec", "forProvider", "manifest", "spec", "objectStorage", "bucket"),
+		status(rsp, "backup", "bucketArn"),
+	}
+	if diff := cmp.Diff([]any{"before-backups", "before-backups", "arn:aws:s3:::before-backups"}, got); diff != "" {
+		t.Errorf("bucket of backup-bucket, backup-config and the status (-want +got):\n%s", diff)
+	}
+}
+
 // Without a location the policy is only for the bucket to restore from. It goes
 // with installFrom, as there is no policy for no bucket.
 func TestSourceTakenOutWithoutLocation(t *testing.T) {
@@ -293,5 +309,92 @@ func TestLocationSet(t *testing.T) {
 	off := with(everything(), obj{"backup": obj{"enabled": "no"}})
 	if m := locationMissing(t, run(t, off, options{observed: there})); m != "" {
 		t.Errorf("the backup is off, but the condition says: %q", m)
+	}
+}
+
+// The provider can't move a Bucket to another bucket. So the one that is there goes
+// when the location names another, and then there is one for the location. It goes
+// only once its deletion leaves the bucket, and the backups in it.
+func TestBucketFollowsLocation(t *testing.T) {
+	const old, new = "before-backups", "my-ctp-backups"
+	isOld, isNew := obj{"id": old, "region": "us-west-2"}, obj{"id": new, "region": "us-west-2"}
+	noDelete := []any{"Observe", "Create", "Update", "LateInitialize"}
+	observe := []any{"Observe"}
+	leave := []any{"Observe", "Create"}
+	moved := "backup-bucket: composed for the bucket my-ctp-backups once the one for before-backups is gone; the bucket before-backups stays, with its backups"
+	type bucket struct {
+		name, region string
+		policies     []any
+	}
+	for name, tc := range map[string]struct {
+		mode     string
+		reports  obj     // status.atProvider, nil without one
+		policies []any   // that the one that is there has, nil without any
+		want     *bucket // nil when none is composed
+		message  string
+	}{
+		"Same":                   {modeFull, isNew, noDelete, &bucket{new, "eu-central-1", noDelete}, ""},
+		"SameWithDelete":         {modeFull, isNew, []any{"*"}, &bucket{new, "eu-central-1", noDelete}, ""},
+		"SameDeprovision":        {modeDeprovision, isNew, noDelete, &bucket{new, "eu-central-1", leave}, ""},
+		"NoBucketYet":            {modeFull, nil, noDelete, &bucket{new, "eu-central-1", noDelete}, ""},
+		"NoBucketYetDeprovision": {modeDeprovision, nil, leave, &bucket{new, "eu-central-1", leave}, ""},
+
+		"Other":                {modeFull, isOld, noDelete, nil, moved},
+		"OtherProvision":       {modeProvision, isOld, noDelete, nil, moved},
+		"OtherAll":             {modeFull, isOld, []any{"*"}, &bucket{old, "us-west-2", noDelete}, moved},
+		"OtherNamedDelete":     {modeFull, isOld, append([]any{"Delete"}, noDelete...), &bucket{old, "us-west-2", noDelete}, moved},
+		"OtherDefaultPolicies": {modeProvision, isOld, nil, &bucket{old, "us-west-2", noDelete}, moved},
+		"OtherWithoutRegion":   {modeFull, obj{"id": old}, []any{"*"}, &bucket{old, "eu-central-1", noDelete}, moved},
+
+		// Nothing in AWS changes when the Bucket goes and another observes.
+		"OtherObserveOnly":           {modeObserveOnly, isOld, observe, nil, moved},
+		"OtherObserveOnlyWithDelete": {modeObserveOnly, isOld, []any{"*"}, &bucket{old, "us-west-2", observe}, moved},
+
+		// A bucket for backups isn't created on the way out.
+		"OtherDeprovision":           {modeDeprovision, isOld, leave, &bucket{old, "us-west-2", leave}, ""},
+		"OtherDeprovisionWithDelete": {modeDeprovision, isOld, []any{"*"}, &bucket{old, "us-west-2", leave}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			status := obj{}
+			if tc.reports != nil {
+				status = obj{"atProvider": tc.reports}
+			}
+			there := settled().but(keyBackupBucket, status)
+			// It can be the new one before the provider has looked at it.
+			there[keyBackupBucket]["metadata"].(obj)["annotations"] = obj{externalNameAnnotation: new}
+			there[keyBackupBucket]["spec"] = obj{}
+			if tc.policies != nil {
+				there[keyBackupBucket]["spec"] = obj{"managementPolicies": tc.policies}
+			}
+			parameters := with(withBackup(everything(), obj{"bucketRegion": "eu-central-1"}), obj{"managementMode": tc.mode})
+			rsp := run(t, parameters, options{observed: there})
+
+			if isComposed(rsp, keyBackupBucket) != (tc.want != nil) {
+				t.Fatalf("backup-bucket composed: want %v", tc.want != nil)
+			}
+			if tc.want != nil {
+				if diff := cmp.Diff([]any{tc.want.name, tc.want.region, any(tc.want.policies)}, []any{
+					annotation(rsp, keyBackupBucket, externalNameAnnotation),
+					at(rsp, keyBackupBucket, "spec", "forProvider", "region"),
+					at(rsp, keyBackupBucket, "spec", "managementPolicies"),
+				}); diff != "" {
+					t.Errorf("bucket, region and policies of backup-bucket (-want +got):\n%s", diff)
+				}
+			}
+			var want []string
+			if tc.message != "" {
+				want = []string{tc.message}
+			}
+			if diff := cmp.Diff(want, messages(rsp, fnv1.Severity_SEVERITY_NORMAL)); diff != "" {
+				t.Errorf("messages (-want +got):\n%s", diff)
+			}
+			// The configuration and the access are for the location, whatever the Bucket is for.
+			if got := at(rsp, keyBackupConfig, "spec", "forProvider", "manifest", "spec", "objectStorage", "bucket"); got != new {
+				t.Errorf("bucket of backup-config: want the location, got %v", got)
+			}
+			if policy, _ := at(rsp, keyBackupPolicy, "spec", "forProvider", "policy").(string); writableBucket(policy) != new {
+				t.Errorf("bucket of backup-s3-policy: want the location, got %s", policy)
+			}
+		})
 	}
 }

@@ -198,6 +198,72 @@ func backupCases() []testCase {
 			},
 		},
 
+		// The Bucket is for the old location's bucket. The provider can't move it to another, whatever its external name says. So
+		// it goes, and the bucket stays with its backups, because the Bucket has no Delete in its policies. The configuration
+		// and the access are for the new bucket already.
+		{
+			name:     "backup-location-changed-bucket-there",
+			xr:       xr(obj{"backup": backupOn}),
+			observed: append(withBackupAccess(), bucketOf("before-bucket", provisionPolicies)),
+			expected: list{
+				expect(objectType, "test-cp-backup-config", manifest(obj{"spec": obj{"objectStorage": obj{"bucket": "my-backup-bucket"}}})),
+				expect(policyType, "test-cp-backup-s3", forProvider(obj{"policy": ownBucketPolicy})),
+				composesWithoutBucket(),
+			},
+		},
+
+		// It is gone. The new one creates the bucket of the new location, in the region for that.
+		{
+			name:     "backup-location-changed-bucket-gone",
+			xr:       xr(obj{"backup": merge(backupOn, obj{"bucketRegion": "eu-west-1"})}),
+			observed: withBackupAccess(),
+			expected: list{
+				expectBucket("my-backup-bucket", "eu-west-1", provisionPolicies),
+				composesBackup(),
+			},
+		},
+
+		// This one would delete the bucket with all its backups, so it doesn't go before it has lost Delete.
+		{
+			name:     "backup-location-changed-bucket-with-delete",
+			xr:       xr(obj{"backup": merge(backupOn, obj{"bucketRegion": "eu-west-1"})}),
+			observed: append(withBackupAccess(), bucketOf("before-bucket", list{"*"})),
+			expected: list{
+				expectBucket("before-bucket", "us-west-2", provisionPolicies),
+				composesBackup(),
+			},
+		},
+
+		// The Bucket of a location that didn't change stays as it is.
+		{
+			name:     "backup-location-unchanged",
+			xr:       xr(obj{"backup": merge(backupOn, obj{"bucketRegion": "us-west-2"})}),
+			observed: append(withBackupAccess(), bucketOf("my-backup-bucket", provisionPolicies)),
+			expected: list{
+				expectBucket("my-backup-bucket", "us-west-2", provisionPolicies),
+				composesBackup(),
+			},
+		},
+
+		// ObserveOnly watches the bucket of the new location instead. Nothing changes in AWS.
+		{
+			name:     "backup-location-changed-observe-only",
+			xr:       xr(obj{"backup": backupOn, "managementMode": "ObserveOnly"}),
+			observed: append(withBackupAccess(), bucketOf("before-bucket", observePolicies)),
+			expected: list{composesWithoutBucket()},
+		},
+
+		// A control plane that is torn down gets no new bucket first.
+		{
+			name:     "backup-location-changed-deprovision",
+			xr:       xr(obj{"backup": merge(backupOn, obj{"bucketRegion": "eu-west-1"}), "managementMode": "Deprovision"}),
+			observed: append(withBackupAccess(), bucketOf("before-bucket", list{"Observe", "Create"})),
+			expected: list{
+				expectBucket("before-bucket", "us-west-2", list{"Observe", "Create"}),
+				composesBackup(),
+			},
+		},
+
 		// The backup of another control plane. Its bucket gets a BackupConfig of its own, without a region: bucketRegion
 		// is the new bucket's. The Restore waits until UXP's controller can read the backup.
 		{
@@ -400,10 +466,34 @@ func withBackupAccess(missing ...string) list {
 		observed(objectType, "test-cp-backup-source-config", "backup-source-config", ready))
 }
 
+// bucketOf is a Bucket for which the provider reports this bucket, in us-west-2, while its external name is that of the
+// new location already.
+func bucketOf(bucket string, p list) obj {
+	return observedAs(bucketType, obj{
+		"name": "test-cp-backup-bucket", "namespace": "default",
+		"annotations": obj{resourceName: "backup-bucket", externalName: "my-backup-bucket"},
+	}, obj{
+		"spec":   merge(policies(p), forProvider(obj{"region": "us-west-2"})),
+		"status": obj{"atProvider": obj{"id": bucket, "region": "us-west-2"}},
+	})
+}
+
+// expectBucket expects the Bucket for this bucket.
+func expectBucket(bucket, region string, p list) obj {
+	return merge(
+		expectImported(bucketType, "test-cp-backup-bucket", bucket),
+		obj{"spec": merge(policies(p), forProvider(obj{"region": region}))},
+	)
+}
+
 // composesBackup expects the XR to compose the smallest control plane, its backup with access to the bucket, and more.
 func composesBackup(more ...ref) obj {
+	return composesWithoutBucket(append([]ref{{bucketType, "test-cp-backup-bucket"}}, more...)...)
+}
+
+// composesWithoutBucket is composesBackup without the Bucket.
+func composesWithoutBucket(more ...ref) obj {
 	return expectXR(composes(resourceRefs(slices.Concat(smallest, backupWithoutBucket, []ref{
-		{bucketType, "test-cp-backup-bucket"},
 		{objectType, "test-cp-backup-config"},
 		{policyType, "test-cp-backup-s3"},
 		{roleAttachmentType, "test-cp-backup-attach"},

@@ -51,6 +51,12 @@ type input struct {
 	// it changes in the release.
 	backupRoleARN string
 
+	// The bucket that the provider reports for backup-bucket, and its region. Both are
+	// empty until it has found or created one. The external name can be another
+	// already.
+	reportedBucket       string
+	reportedBucketRegion string
+
 	// restorable is true once UXP's controller can read the backup to restore.
 	restorable bool
 	// restored is true once there is a Restore, whatever became of it.
@@ -189,14 +195,21 @@ func (in *input) readCluster() {
 // uxpRoleARNPath is where uxp-release has the role of UXP's controller.
 const uxpRoleARNPath = "spec.forProvider.values.upbound.manager.customAnnotations[" + roleARNAnnotation + "]"
 
-// readBucket finds the bucket in use by a backup that no longer has a location.
-// What is there of the backup stays, and needs its name. The provider names a
-// Bucket without an external name after its resource.
+// readBucket reads which bucket backup-bucket is for, and finds the bucket in use
+// by a backup that no longer has a location. What is there of the backup stays, and
+// needs its name. The provider names a Bucket without an external name after its
+// resource.
 func (in *input) readBucket() {
-	if !in.backup.enabled || in.backup.located {
+	if !in.backup.enabled {
+		return
+	}
+	in.reportedBucket = in.observedString(keyBackupBucket, "status.atProvider.id")
+	in.reportedBucketRegion = in.observedString(keyBackupBucket, "status.atProvider.region")
+	if in.backup.located {
 		return
 	}
 	in.backup.bucket = cmp.Or(
+		in.reportedBucket,
 		in.observedString(keyBackupBucket, "metadata.annotations["+externalNameAnnotation+"]"),
 		in.observedString(keyBackupBucket, "metadata.name"),
 		in.observedString(keyBackupConfig, "spec.forProvider.manifest.spec.objectStorage.bucket"),
@@ -220,9 +233,7 @@ func (in *input) readRestore() {
 	// The Object loses the manifest when the Restore is deleted in the cluster. Then
 	// its policies tell: they have no Create once there was one. In mode ObserveOnly
 	// they never have, and a control plane that was observed is one in use.
-	policies, _ := fieldpath.Pave(in.observed[keyBackupRestore].Resource.Object).GetStringArray("spec.managementPolicies")
-	watches := len(policies) > 0 && !slices.Contains(policies, "Create") && !slices.Contains(policies, "*")
-	in.restored = watches || in.observedManifest(keyBackupRestore) != nil
+	in.restored = in.forbids(keyBackupRestore, "Create") || in.observedManifest(keyBackupRestore) != nil
 }
 
 // roleARN is the ARN of a role that is composed here, whose name in AWS is its
@@ -258,6 +269,13 @@ func (in *input) observedStrings(name resource.Name, path string) []string {
 	}
 	list, _ := fieldpath.Pave(in.observed[name].Resource.Object).GetStringArray(path)
 	return list
+}
+
+// forbids reports whether the management policies of an observed resource leave out
+// this action. Without any the provider may do everything.
+func (in *input) forbids(name resource.Name, action string) bool {
+	policies := in.observedStrings(name, "spec.managementPolicies")
+	return len(policies) > 0 && !slices.Contains(policies, action) && !slices.Contains(policies, "*")
 }
 
 // scaledUp reports whether the number of replicas at path is there and not 0.

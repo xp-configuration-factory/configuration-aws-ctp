@@ -1,6 +1,9 @@
 package main
 
 import (
+	"cmp"
+	"fmt"
+
 	"k8s.io/utils/ptr"
 
 	"github.com/crossplane/function-sdk-go/resource"
@@ -21,7 +24,7 @@ func (backup) Build(in *input) (built, error) {
 		return built{}, nil
 	}
 	models := map[resource.Name]any{
-		keyBackupBucket:      backupBucket(in),
+		keyBackupBucket:      backupBucket(in, in.backup.bucket, in.backup.bucketRegion),
 		keyBackupConfig:      backupConfig(in, backupConfigName(in), in.backup.bucket, in.backup.bucketRegion),
 		keyBackupRBAC:        object(in, storeConfigsRole()),
 		keyBackupRBACBinding: object(in, storeConfigsRoleBinding()),
@@ -46,6 +49,9 @@ func (backup) Build(in *input) (built, error) {
 		})
 	}
 	messages := gate(in, models, in.backup.located, locationSet, keyBackupBucket, keyBackupConfig, keyBackupSchedule)
+	if in.movesBucket() {
+		messages = append(messages, moveBucket(in, models)...)
+	}
 	resources, err := toComposedResources(in, models)
 	return built{resources: resources, messages: messages}, err
 }
@@ -55,9 +61,34 @@ const locationSet = "backup.location is the ARN of an S3 bucket"
 
 func backupConfigName(in *input) string { return in.id + "-backup" }
 
+// movesBucket reports whether the Bucket that is there is for another bucket than
+// the location. The provider refuses to change the name of a bucket, and as long as
+// it runs it goes on with the old one, whatever the external name says. So this
+// Bucket has to go before there can be one for the location. Without a location the
+// backup is in the bucket that is there.
+func (in *input) movesBucket() bool {
+	return in.reportedBucket != "" && in.reportedBucket != in.backup.bucket
+}
+
+// moveBucket takes the Bucket for the old bucket out of models, so that Crossplane
+// deletes it. The old bucket has backups, so that waits until the Bucket has no
+// Delete in its policies, which an earlier version of the package can have given it.
+func moveBucket(in *input, models map[resource.Name]any) []string {
+	models[keyBackupBucket] = backupBucket(in, in.reportedBucket, cmp.Or(in.reportedBucketRegion, in.backup.bucketRegion))
+	if in.managementMode == modeDeprovision {
+		// It stays on the way out: a new bucket would only be left behind.
+		return nil
+	}
+	if in.forbids(keyBackupBucket, "Delete") {
+		delete(models, keyBackupBucket)
+	}
+	return []string{fmt.Sprintf("%s: composed for the bucket %s once the one for %s is gone; the bucket %s stays, with its backups",
+		keyBackupBucket, in.backup.bucket, in.reportedBucket, in.reportedBucket)}
+}
+
 // backupBucket is created when it is missing and never deleted. No mode has
 // Delete, so the backups survive their control plane.
-func backupBucket(in *input) *s3v1beta1.Bucket {
+func backupBucket(in *input, name, region string) *s3v1beta1.Bucket {
 	policies := []string{"Observe", "Create", "Update", "LateInitialize"}
 	switch in.managementMode {
 	case modeObserveOnly:
@@ -68,12 +99,12 @@ func backupBucket(in *input) *s3v1beta1.Bucket {
 		policies = []string{"Observe", "Create"}
 	}
 	return &s3v1beta1.Bucket{
-		Metadata: annotated(map[string]string{externalNameAnnotation: in.backup.bucket}),
+		Metadata: annotated(map[string]string{externalNameAnnotation: name}),
 		Spec: &s3v1beta1.BucketSpec{
 			ManagementPolicies: policyItems[s3v1beta1.BucketSpecManagementPoliciesItem](policies),
 			ProviderConfigRef:  awsProviderConfig[s3v1beta1.BucketSpecProviderConfigRef](in),
 			ForProvider: &s3v1beta1.BucketSpecForProvider{
-				Region: ptr.To(in.backup.bucketRegion),
+				Region: ptr.To(region),
 				Tags:   identityTags(in, keyBackupBucket),
 			},
 		},
