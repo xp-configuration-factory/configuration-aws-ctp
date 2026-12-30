@@ -82,7 +82,8 @@ type backupParameters struct {
 	// of the bucket in use, which newInput reads, or empty.
 	bucket string
 	// bucketRegion may differ from the cluster's region, so that the backups
-	// survive the loss of that one.
+	// survive the loss of that one. Without a location it is that of the bucket in
+	// use, which newInput reads.
 	bucketRegion string
 	schedule     string
 
@@ -156,9 +157,6 @@ func parseParameters(in *awsv1alpha1.ControlPlaneSpecParameters) (*parameters, e
 		schedule:     ptr.Deref(b.Schedule, ""),
 	}
 	p.backup.located = p.backup.bucket != ""
-	if p.backup.bucketRegion == "" {
-		p.backup.bucketRegion = p.region
-	}
 	if from := b.InstallFrom; from != nil {
 		p.backup.restoreBucket = bucketName(ptr.Deref(from.Location, ""))
 		p.backup.restoreName = ptr.Deref(from.Name, "")

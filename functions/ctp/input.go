@@ -196,8 +196,8 @@ func (in *input) readCluster() {
 const uxpRoleARNPath = "spec.forProvider.values.upbound.manager.customAnnotations[" + roleARNAnnotation + "]"
 
 // readBucket reads which bucket backup-bucket is for, and finds the bucket in use
-// by a backup that no longer has a location. What is there of the backup stays, and
-// needs its name. The provider names a Bucket without an external name after its
+// by a backup that no longer has a location, and its region. What is there of the
+// backup stays, and needs both. The provider names a Bucket without an external name after its
 // resource.
 func (in *input) readBucket() {
 	if !in.backup.enabled {
@@ -206,6 +206,7 @@ func (in *input) readBucket() {
 	in.reportedBucket = in.observedString(keyBackupBucket, "status.atProvider.id")
 	in.reportedBucketRegion = in.observedString(keyBackupBucket, "status.atProvider.region")
 	if in.backup.located {
+		in.backup.bucketRegion = cmp.Or(in.backup.bucketRegion, in.region)
 		return
 	}
 	in.backup.bucket = cmp.Or(
@@ -214,6 +215,17 @@ func (in *input) readBucket() {
 		in.observedString(keyBackupBucket, "metadata.name"),
 		in.observedString(keyBackupConfig, "spec.forProvider.manifest.spec.objectStorage.bucket"),
 		writableBucket(in.observedString(keyBackupPolicy, "spec.forProvider.policy")),
+	)
+	// A bucket never changes its region, so what is reported goes before the
+	// parameter. bucketRegion is where S3 has the bucket, region where the provider
+	// was told to look for it.
+	in.backup.bucketRegion = cmp.Or(
+		in.observedString(keyBackupBucket, "status.atProvider.bucketRegion"),
+		in.reportedBucketRegion,
+		in.backup.bucketRegion,
+		in.observedString(keyBackupBucket, "spec.forProvider.region"),
+		in.observedString(keyBackupConfig, "spec.forProvider.manifest.spec.objectStorage.config.region"),
+		in.region,
 	)
 }
 

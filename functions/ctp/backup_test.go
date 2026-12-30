@@ -24,7 +24,14 @@ func withBackup(parameters, changes obj) obj {
 	return with(parameters, obj{"backup": with(parameters["backup"].(obj), changes)})
 }
 
-func withoutLocation(parameters obj) obj { return withBackup(parameters, obj{"location": nil}) }
+// withoutLocation takes the region of the bucket out as well.
+func withoutLocation(parameters obj) obj {
+	return withBackup(parameters, obj{"location": nil, "bucketRegion": nil})
+}
+
+// inOtherRegion has its bucket in another region than the cluster, which is in
+// eu-west-1.
+func inOtherRegion() obj { return withBackup(everything(), obj{"bucketRegion": "eu-central-1"}) }
 
 func fromOwnBucket() obj {
 	return withBackup(everything(), obj{"installFrom": obj{"location": "arn:aws:s3:::my-ctp-backups", "name": "b1"}})
@@ -174,6 +181,7 @@ func TestLocationTakenOut(t *testing.T) {
 		"OtherSource": {everything(), true},
 		"OwnSource":   {fromOwnBucket(), false},
 		"NoSource":    {withoutSource(), false},
+		"OtherRegion": {inOtherRegion(), true},
 	}
 	for source, tc := range sources {
 		there := builtWith(t, tc.parameters)
@@ -215,9 +223,9 @@ func TestLocationTakenOut(t *testing.T) {
 
 // Also while nothing reports its status.
 func TestLocationTakenOutWhileSilent(t *testing.T) {
-	there := builtWith(t, everything())
-	want := identified(run(t, everything(), options{observed: there.silent()}))
-	got := identified(run(t, withoutLocation(everything()), options{observed: there.silent()}))
+	there := builtWith(t, inOtherRegion())
+	want := identified(run(t, inOtherRegion(), options{observed: there.silent()}))
+	got := identified(run(t, withoutLocation(inOtherRegion()), options{observed: there.silent()}))
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("composed (-with the location +without):\n%s", diff)
 	}
@@ -272,6 +280,45 @@ func TestReportedBucketInUse(t *testing.T) {
 	}
 	if diff := cmp.Diff([]any{"before-backups", "before-backups", "arn:aws:s3:::before-backups"}, got); diff != "" {
 		t.Errorf("bucket of backup-bucket, backup-config and the status (-want +got):\n%s", diff)
+	}
+}
+
+// Without a location the bucket in use stays in its region, whatever else is there
+// to go by. The provider reports two: bucketRegion is where S3 has the bucket, region
+// only where the provider was told to look for it.
+func TestRegionOfBucketInUse(t *testing.T) {
+	const cluster = "eu-west-1"
+	for name, tc := range map[string]struct {
+		reports      obj    // status.atProvider of the Bucket
+		bucketRegion string // of the parameters
+		bucket       string // the region in the spec of the Bucket
+		config       string // and in that of the BackupConfig
+		want         string
+	}{
+		"ReportedByS3":       {obj{"bucketRegion": "us-west-2", "region": "us-east-2"}, "eu-north-1", "eu-central-1", "eu-west-3", "us-west-2"},
+		"ReportedByProvider": {obj{"region": "us-east-2"}, "eu-north-1", "eu-central-1", "eu-west-3", "us-east-2"},
+		"Parameter":          {obj{}, "eu-north-1", "eu-central-1", "eu-west-3", "eu-north-1"},
+		"Bucket":             {obj{}, "", "eu-central-1", "eu-west-3", "eu-central-1"},
+		"BackupConfig":       {obj{}, "", "", "eu-west-3", "eu-west-3"},
+		"Unknown":            {obj{}, "", "", "", cluster},
+	} {
+		t.Run(name, func(t *testing.T) {
+			there := settled().but(keyBackupBucket, obj{"atProvider": tc.reports})
+			there[keyBackupBucket]["spec"] = obj{"forProvider": obj{"region": tc.bucket}}
+			there[keyBackupConfig]["spec"] = obj{"forProvider": obj{"manifest": obj{"spec": obj{"objectStorage": obj{"config": obj{"region": tc.config}}}}}}
+			parameters := withoutLocation(everything())
+			if tc.bucketRegion != "" {
+				parameters = withBackup(parameters, obj{"bucketRegion": tc.bucketRegion})
+			}
+			rsp := run(t, parameters, options{observed: there})
+			got := []any{
+				at(rsp, keyBackupBucket, "spec", "forProvider", "region"),
+				at(rsp, keyBackupConfig, "spec", "forProvider", "manifest", "spec", "objectStorage", "config", "region"),
+			}
+			if diff := cmp.Diff([]any{tc.want, tc.want}, got); diff != "" {
+				t.Errorf("region of backup-bucket and backup-config (-want +got):\n%s", diff)
+			}
+		})
 	}
 }
 

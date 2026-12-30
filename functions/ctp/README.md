@@ -37,7 +37,8 @@ A component depends only on the input, never on another component, so the order 
 - The provider can't change the bucket of a `Bucket`. When `backup.location` changes, `backup-bucket` is left out, so that
   Crossplane deletes it, and then composed again for the new bucket (`backup.go`). That never deletes the old bucket, which has
   backups: a `Bucket` with `Delete` in its policies, from an earlier version, first loses it. In mode `Deprovision` the `Bucket`
-  stays for the old bucket, because a new one would only be left behind.
+  stays for the old bucket, because a new one would only be left behind. Without a location the backup stays in the bucket that
+  is there, and in the region of that bucket (`readBucket` in `input.go`).
 - The IAM documents have to stay the same strings, byte for byte. Another string is an update of every existing role and policy.
 - Nothing may change from one run to the next while nothing else does. Crossplane runs the function again when a composed resource
   changes, so a timestamp would keep it running for ever. The one exception is the nudge for k8gb, in steps of two minutes.

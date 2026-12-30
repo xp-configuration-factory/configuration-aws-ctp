@@ -245,6 +245,24 @@ func backupCases() []testCase {
 			},
 		},
 
+		// The location is taken out, and bucketRegion with it. The backup stays in its bucket, which is in another region than
+		// the cluster. Both the Bucket and the S3 client of the BackupConfig need that one.
+		{
+			name: "backup-location-taken-out-other-region",
+			xr:   xr(obj{"backup": obj{"enabled": "yes"}}),
+			observed: append(withBackupAccess(),
+				bucketOf("my-backup-bucket", provisionPolicies),
+				observed(policyType, "test-cp-backup-s3", "backup-s3-policy", ready)),
+			expected: list{
+				expectBucket("my-backup-bucket", "us-west-2", provisionPolicies),
+				expect(objectType, "test-cp-backup-config", manifest(obj{"spec": obj{"objectStorage": obj{
+					"bucket": "my-backup-bucket",
+					"config": obj{"region": "us-west-2"},
+				}}})),
+				composesBackup(),
+			},
+		},
+
 		// ObserveOnly watches the bucket of the new location instead. Nothing changes in AWS.
 		{
 			name:     "backup-location-changed-observe-only",
