@@ -32,6 +32,14 @@ func addonCases() []testCase {
 					"chart":     obj{"name": "vpa", "repository": vpaRepository, "version": "4.10.1"},
 					"namespace": "kube-system",
 				})),
+				expect(releaseType, "test-cp-metrics-server", forProvider(obj{
+					"chart": obj{
+						"name":       "metrics-server",
+						"repository": "https://kubernetes-sigs.github.io/metrics-server/",
+						"version":    "3.14.0",
+					},
+					"namespace": "kube-system",
+				})),
 			},
 		},
 
@@ -110,7 +118,11 @@ func addonCases() []testCase {
 					"chart": obj{"name": "cert-manager", "repository": "https://charts.jetstack.io"},
 				})),
 				expect(releaseType, "test-cp-knative-operator", forProvider(obj{
-					"chart": obj{"name": "knative-operator", "repository": "https://knative.github.io/operator"},
+					"chart": obj{
+						"name":       "knative-operator",
+						"repository": "https://knative.github.io/operator",
+						"version":    "v1.24.2",
+					},
 				})),
 			},
 		},

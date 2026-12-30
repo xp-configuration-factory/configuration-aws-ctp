@@ -28,8 +28,8 @@ const (
 	vpaVersion = "4.10.1"
 
 	// renovate: datasource=helm depName=metrics-server registryUrl=https://kubernetes-sigs.github.io/metrics-server/
-	metricsServerVersion = "3.12.2"
+	metricsServerVersion = "3.14.0"
 
 	// renovate: datasource=helm depName=knative-operator registryUrl=https://knative.github.io/operator
-	knativeOperatorVersion = "v1.21.1"
+	knativeOperatorVersion = "v1.24.2"
 )
