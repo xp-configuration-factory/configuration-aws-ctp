@@ -296,8 +296,9 @@ spec:
                     type: object
                     description: >-
                       Enable Knative scale-to-zero for UXP functions. When enabled, Knative Serving is
-                      installed automatically on the EKS cluster (cert-manager, its dependency, is always
-                      installed). Needs a Standard or higher license.
+                      installed automatically on the EKS cluster, once the license is ready if one is
+                      set; cert-manager, which it needs, is always installed. Needs a Standard or
+                      higher license.
                     properties:
                       enabled:
                         type: string
@@ -418,13 +419,21 @@ spec:
                     type: object
                     properties:
                       version:
-                        description: UXP Helm chart version deployed on this control plane.
+                        description: >-
+                          UXP Helm chart version requested for this control plane, also before it
+                          is installed.
                         type: string
                       ready:
-                        description: True when the UXP Helm Release is Ready (all UXP pods running).
+                        description: >-
+                          True while the state of the UXP Helm release is "deployed". Neither the
+                          Ready condition of the Release nor the UXP pods are looked at, so it can be
+                          true while one of them is not ready.
                         type: boolean
                   backup:
-                    description: Backup status - populated once the EKS cluster is ready and backup is enabled.
+                    description: >-
+                      Backup status. It is there as soon as backup is enabled, also before the EKS
+                      cluster exists. roleArn follows once the EKS reports the account and the OIDC
+                      issuer of the cluster, lastBackupTime once a scheduled backup has run.
                     type: object
                     properties:
                       enabled:
