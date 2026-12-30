@@ -3,6 +3,10 @@ kind: Project
 metadata:
   name: configuration-aws-ctp
 spec:
+  # configuration-aws-eks requires Crossplane v2.1. The -0 admits versions with a
+  # pre-release part, like UXP's 2.1.4-up.2.
+  crossplane:
+    version: '>=v2.1.0-0'
   apiDependencies:
   - http:
       url: https://raw.githubusercontent.com/crossplane/crossplane/refs/tags/v2.1.4/cluster/crds/apiextensions.crossplane.io_managedresourceactivationpolicies.yaml
